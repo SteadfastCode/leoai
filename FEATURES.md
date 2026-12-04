@@ -171,7 +171,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [ ] **(LEO-140) RAG: re-measure, then rerank vector candidates with Voyage rerank (needs LEO-139)**
+- [x] **(LEO-140) RAG: re-measure, then rerank vector candidates with Voyage rerank (needs LEO-139)**
   From the 2026-11-14 scrape audit. Vector search alone ranks a stale Holy Week page above current
   service times, and natural phrasings score 0.63-0.74. A reranker scores each (query, chunk) pair
   directly. This is not the query expansion that CLAUDE.md records as tried and rejected: reranking
