@@ -76,7 +76,7 @@
     "LEO-140": {
       "order": 5,
       "title": "RAG: re-measure, then rerank vector candidates with Voyage rerank (needs LEO-139)",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-140",

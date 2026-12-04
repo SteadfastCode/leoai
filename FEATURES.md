@@ -171,20 +171,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [x] **(LEO-140) RAG: re-measure, then rerank vector candidates with Voyage rerank (needs LEO-139)**
-  From the 2026-11-14 scrape audit. Vector search alone ranks a stale Holy Week page above current
-  service times, and natural phrasings score 0.63-0.74. A reranker scores each (query, chunk) pair
-  directly. This is not the query expansion that CLAUDE.md records as tried and rejected: reranking
-  re-scores candidates, it never rewrites the query.
-  FIRST, re-evaluate with rag-eval after the needed items land. If misses are rare, close this with
-  the numbers.
-  Otherwise: - Pull the top 20-30 from $vectorSearch, rerank them with Voyage's lite rerank model
-  (check current model name, pricing and limits), keep the top N by rerank score above a floor set
-  from rag-eval, and feed the band/hedging logic the reranked score. - Put the reranking in a new
-  helper module (rag.js has a small-diff cap). - Timeout and error fallback to plain vector order,
-  logged at the debug tier, so a Voyage outage never breaks chat. - Record added latency and cost
-  per message in the PR.
-  Check: rag-eval before/after; tests for the fallback path; backend yarn verify + yarn test.
 
 
 
@@ -1060,6 +1046,20 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-140) RAG: re-measure, then rerank vector candidates with Voyage rerank (needs LEO-139)** (routine 2026-12-04, 1d60064)
+  From the 2026-11-14 scrape audit. Vector search alone ranks a stale Holy Week page above current
+  service times, and natural phrasings score 0.63-0.74. A reranker scores each (query, chunk) pair
+  directly. This is not the query expansion that CLAUDE.md records as tried and rejected: reranking
+  re-scores candidates, it never rewrites the query.
+  FIRST, re-evaluate with rag-eval after the needed items land. If misses are rare, close this with
+  the numbers.
+  Otherwise: - Pull the top 20-30 from $vectorSearch, rerank them with Voyage's lite rerank model
+  (check current model name, pricing and limits), keep the top N by rerank score above a floor set
+  from rag-eval, and feed the band/hedging logic the reranked score. - Put the reranking in a new
+  helper module (rag.js has a small-diff cap). - Timeout and error fallback to plain vector order,
+  logged at the debug tier, so a Voyage outage never breaks chat. - Record added latency and cost
+  per message in the PR.
+  Check: rag-eval before/after; tests for the fallback path; backend yarn verify + yarn test.
 - [x] **(LEO-139) RAG: re-measure, then replace the hard cutoff with top-3 above a floor (needs LEO-135, LEO-136, LEO-137, LEO-138)** (routine 2026-12-04, 9ada037)
   From the 2026-11-14 scrape audit. Retrieval is a hard cutoff: below ragThreshold (0.75) Leo gets
   no context at all. LEO-037 measured 0/12 natural phrasings passing; gbclancaster.org's 'What are
