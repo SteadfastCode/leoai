@@ -188,7 +188,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [ ] **(LEO-139) RAG: re-measure, then replace the hard cutoff with top-3 above a floor (needs LEO-135, LEO-136, LEO-137, LEO-138)**
+- [x] **(LEO-139) RAG: re-measure, then replace the hard cutoff with top-3 above a floor (needs LEO-135, LEO-136, LEO-137, LEO-138)**
   From the 2026-11-14 scrape audit. Retrieval is a hard cutoff: below ragThreshold (0.75) Leo gets
   no context at all. LEO-037 measured 0/12 natural phrasings passing; gbclancaster.org's 'What are
   the service times?' scored 0.709 on the chunk with the answer.
