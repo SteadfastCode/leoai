@@ -112,11 +112,11 @@ function keepPara(p, cs = {}) {
 }
 
 // Estimate the unique content length of a page's text without a full seenParaHashes pass.
-// Applies basic paragraph filtering (length gate + heading/email/phone exemptions) but
-// skips cross-page dedup. Used for thin-page detection where seenParaHashes isn't available.
-function estimateContentLen(text) {
+// cs is NOT optional at a crawl call site (LEO-168): cs-blind it keeps the site-wide chrome that
+// embedPageData's keepPara(p, cs) strips — a padded card then measures non-thin here, thin there.
+function estimateContentLen(text, cs = {}) {
   return toParagraphs(text)
-    .filter(keepPara)
+    .filter(p => keepPara(p, cs))
     .map(stripBlockMarker)
     .join('\n\n').length;
 }
@@ -1099,7 +1099,7 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
           const hash        = hashContent(text);
           const isPriority  = isPriorityUrl(url);
           const hashChanged = storedHashMap.get(urlKey(url)) !== hash;
-          const isThin      = estimateContentLen(text) < THIN_PAGE_THRESHOLD;
+          const isThin      = estimateContentLen(text, cs) < THIN_PAGE_THRESHOLD;
           const staleRefresh = staleUrlKeys.has(urlKey(url));
           const needsRefresh = hashChanged || staleRefresh;
           const docKnown     = hashChanged ? null : storedHashMap; // LEO-144 — changed page ⇒ re-read its documents
@@ -1163,14 +1163,19 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
   const seenChunkHashes = new Set();
   const seenParaHashes  = new Map();
   const skippedUrls = []; // pages whose embedding failed after retries (LEO-019)
-  const { normalChunks: embeddedChunks } = changedPages.length > 0
+  const { normalChunks: embeddedChunks, thinPageData: lateThin = [] } = changedPages.length > 0
     ? await tryEmbed(() => embedPageData(changedPages, seenChunkHashes, seenParaHashes, cs),
-        changedPages, skippedUrls, { normalChunks: [] })
-    : { normalChunks: [] };
+        changedPages, skippedUrls, { normalChunks: [], thinPageData: [] })
+    : { normalChunks: [], thinPageData: [] };
 
-  // Thin pages: re-group all thin pages; only re-embed groups with ≥1 changed page
-  const allThinPages = allPageData.filter(p => estimateContentLen(p.text) < THIN_PAGE_THRESHOLD);
-  const changedThinUrls = new Set(allThinPages.filter(p => p.contentChanged || p.staleRefresh).map(p => p.url));
+  // Thin pages: re-group all thin pages; only re-embed groups with ≥1 changed page.
+  // lateThin (LEO-168): embedPageData ALSO applies cross-page dedup, so it can still find a page
+  // thin that the estimate above let through. Those were dropped on the floor here; they now join
+  // the group pass, group always rebuilt — a changed URL owning no chunks anywhere is read by
+  // persistRescrapeResult as "the site deleted this page" and cleared from the corpus for good.
+  const lateThinUrls = new Set(lateThin.map(p => p.url));
+  const allThinPages = allPageData.filter(p => lateThinUrls.has(p.url) || estimateContentLen(p.text, cs) < THIN_PAGE_THRESHOLD);
+  const changedThinUrls = new Set(allThinPages.filter(p => p.contentChanged || p.staleRefresh || lateThinUrls.has(p.url)).map(p => p.url));
 
   // Group all thin pages; identify which groups contain at least one changed page
   const thinGroups = new Map(); // groupUrl → pages[]
