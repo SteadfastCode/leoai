@@ -177,19 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-168) In rescrapeSite thin-page detection uses estimateContentLen(text), which calls keepPara WITHOUT c…**
-  Found by the grader of LEO-141 (high, backend/src/services/scraper.js:1092). In rescrapeSite
-  thin-page detection uses estimateContentLen(text), which calls keepPara WITHOUT cs and therefore
-  does not strip site-wide chrome, while embedPageData filters with keepPara(p, cs). A page whose
-  own content is under 300 chars once chrome is stripped (a staff card with name/title/email — the
-  0a0ab27 case the item forbids regressing) is classified non-thin, goes into changedPages, is
-  pushed onto embedPageData's thinPageData (which rescrapeSite discards — only normalChunks is
-  destructured), and is excluded from allThinPages (same cs-blind measure), so it lands in no
-  group chunk. persistRescrapeResult then sees chunks.length === 0 for a URL in pageHashUpdates
-  and calls clearChunksForUrl, deleting its stored chunks while writing the new contentHash — so
-  the page is silently removed from the corpus and, being 'unchanged' from then on, is never
-  rebuilt. The full-scrape path is consistent (both measures are cs-aware) and does not have the
-  bug.
 - [ ] **(LEO-169) Stripping only happens when a page is re-chunked, but a smart rescrape re-embeds only changed, pr…**
   Found by the grader of LEO-141 (medium, backend/src/services/boilerplate.js:36). Stripping only
   happens when a page is re-chunked, but a smart rescrape re-embeds only changed, priority or
@@ -1035,6 +1022,19 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-168) In rescrapeSite thin-page detection uses estimateContentLen(text), which calls keepPara WITHOUT c…** (routine 2026-12-04, 99af65a)
+  Found by the grader of LEO-141 (high, backend/src/services/scraper.js:1092). In rescrapeSite
+  thin-page detection uses estimateContentLen(text), which calls keepPara WITHOUT cs and therefore
+  does not strip site-wide chrome, while embedPageData filters with keepPara(p, cs). A page whose
+  own content is under 300 chars once chrome is stripped (a staff card with name/title/email — the
+  0a0ab27 case the item forbids regressing) is classified non-thin, goes into changedPages, is
+  pushed onto embedPageData's thinPageData (which rescrapeSite discards — only normalChunks is
+  destructured), and is excluded from allThinPages (same cs-blind measure), so it lands in no
+  group chunk. persistRescrapeResult then sees chunks.length === 0 for a URL in pageHashUpdates
+  and calls clearChunksForUrl, deleting its stored chunks while writing the new contentHash — so
+  the page is silently removed from the corpus and, being 'unchanged' from then on, is never
+  rebuilt. The full-scrape path is consistent (both measures are cs-aware) and does not have the
+  bug.
 - [x] **(LEO-167) The site-wide strip runs inside keepPara, so it removes footer hours blocks before buildHoursChun…** (routine 2026-12-04, a357ea6)
   Found by the grader of LEO-141 (high, backend/src/services/scraper.js:703). The site-wide strip
   runs inside keepPara, so it removes footer hours blocks before buildHoursChunk (LEO-018) ever

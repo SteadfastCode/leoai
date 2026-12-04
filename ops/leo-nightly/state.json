@@ -76,7 +76,7 @@
     "LEO-168": {
       "order": 5,
       "title": "In rescrapeSite thin-page detection uses estimateContentLen(text), which calls keepPara WITHOUT c…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-168",
