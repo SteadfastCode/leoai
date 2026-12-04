@@ -2,6 +2,8 @@ const Anthropic = require('@anthropic-ai/sdk');
 const fs = require('fs');
 const path = require('path');
 const { confidenceBand } = require('./confidence');
+// The same floor retrieval keeps chunks above, so a floor-only hit hedges (LEO-139).
+const { RETRIEVAL_FLOOR } = require('./ragSelect');
 const { sanitizeList: sanitizeDoNotRelay } = require('./doNotRelay');
 const { serviceTimesSection, serviceTimesContextNote } = require('./serviceTimes');
 
@@ -210,7 +212,10 @@ async function chat({ entity, conversation, ragContext, ownerReplyContext, sourc
   // Low-confidence hedging (LEO-038): context was retrieved but only barely
   // cleared the threshold — tell Leo to answer tentatively and proactively
   // offer a handoff instead of asserting. Honest-by-design.
-  const band = confidenceBand({ topScore, threshold: entity.ragThreshold, band: entity.lowConfidenceBand });
+  // Passing the retrieval floor (LEO-139) puts the sub-threshold chunks that
+  // retrieval now also keeps in this same band: a 0.709 hit is answered
+  // tentatively with a handoff offered, never asserted.
+  const band = confidenceBand({ topScore, threshold: entity.ragThreshold, band: entity.lowConfidenceBand, floor: RETRIEVAL_FLOOR });
   if (band === 'low' && ragContext) {
     contextContent +=
       `\n\nIMPORTANT: the content above is only weakly related to the visitor's question (retrieval confidence is low). ` +
