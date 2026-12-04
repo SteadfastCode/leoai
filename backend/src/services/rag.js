@@ -5,6 +5,8 @@ const { embedQuery } = require('./embeddings');
 const { siblingThresholdFor, keepSibling } = require('./ragScore');
 // Finished events go to the BACK of the retrieval order, never out of it (LEO-142).
 const { demoteStaleEvents } = require('./contentDate');
+// Phase 1 is no longer a hard cutoff: ragSelect owns the rule (LEO-139).
+const { selectRelevant } = require('./ragSelect');
 
 const MAX_CHUNKS = 10;
 const MAX_CONTEXT_CHARS = 6000;
@@ -86,7 +88,10 @@ async function retrieveContext(domain, query, threshold = DEFAULT_THRESHOLD) {
     },
   ]);
 
-  const relevant = chunks.filter(c => c.score >= threshold);
+  // Everything at or above the threshold, plus the top few above the floor —
+  // a 0.709 chunk that holds the answer is weak context, not no context (LEO-139).
+  // Those sub-threshold hits land in the LEO-038 'low' band, so Leo hedges.
+  const { relevant } = selectRelevant(chunks, { threshold });
   if (relevant.length === 0) return { context: '', ownerReplyContext: '', sources: [], topScore: chunks[0]?.score ?? 0 };
 
   // ── Phase 2: tree siblings ────────────────────────────────────────────────
