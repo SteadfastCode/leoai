@@ -6,7 +6,7 @@ const ScrapedPage = require('../models/ScrapedPage');
 const ScrapeSnapshot = require('../models/ScrapeSnapshot');
 const ArchivedChunk = require('../models/ArchivedChunk');
 const { scrapeSite, rescrapeSite } = require('../services/scraper');
-const { chromeUpdate } = require('../services/boilerplate'); // LEO-141
+const { chromeUpdate, chromeStamp } = require('../services/boilerplate'); // LEO-141/169
 const { createSnapshot, persistRescrapeResult, tallyChunkCounts, recordFailedUrls, recordRobotsDisallowed, recordLastScrape } = require('../services/scrapePersist');
 const { sweepChunks, mergeSweep, logSweep } = require('../services/scanSweep');
 const scrapeRegistry = require('../services/scrapeRegistry');
@@ -220,12 +220,19 @@ router.post('/', requireAuth(), async (req, res) => {
       // Final pass: upsert ScrapedPage for ALL pages via bulkWrite.
       // Non-thin pages were already upserted in onChunks — this is idempotent for them.
       // Thin pages and any zero-chunk pages are picked up here for the first time.
+      //
+      // chromeStamp (LEO-169): a full or force scrape re-chunks every page, and it
+      // does so against the set in opts.siteChrome — the same set the stamp is
+      // taken over here, so the row records what its chunks were actually built
+      // against. Without it every chrome-carrying page would read as stamp-stale
+      // on the next smart rescrape and be re-embedded once for nothing.
+      const knownChrome = new Set(opts.siteChrome?.fingerprints || []);
       if (pageData.length > 0) {
         await ScrapedPage.bulkWrite(
-          pageData.map(({ url: pageUrl, hash, usedPuppeteer, hasVariants }) => ({
+          pageData.map(({ url: pageUrl, hash, usedPuppeteer, hasVariants, text }) => ({
             updateOne: {
               filter: { domain, url: pageUrl },
-              update: { $set: { contentHash: hash, usedPuppeteer: !!usedPuppeteer, hasVariants: !!hasVariants, lastScrapedAt: new Date(), lastChangedAt: new Date(), chunkCount: chunkCountByUrl[pageUrl] || 0, scanRules: scanRulesByUrl[pageUrl] || [] } },
+              update: { $set: { contentHash: hash, usedPuppeteer: !!usedPuppeteer, hasVariants: !!hasVariants, lastScrapedAt: new Date(), lastChangedAt: new Date(), chunkCount: chunkCountByUrl[pageUrl] || 0, scanRules: scanRulesByUrl[pageUrl] || [], chromeStamp: chromeStamp(text, knownChrome) } },
               upsert: true,
             },
           }))
