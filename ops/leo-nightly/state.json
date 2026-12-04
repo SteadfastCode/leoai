@@ -96,10 +96,10 @@
     "LEO-142": {
       "order": 6,
       "title": "Scraper: re-measure, then date-aware chunks that demote past events (needs LEO-137, LEO-138)",
-      "status": "pending",
-      "attempts": 0,
+      "status": "claimed",
+      "attempts": 1,
       "cluster": null,
-      "branch": null,
+      "branch": "routine/item/LEO-142",
       "dependsOn": [
         "LEO-137",
         "LEO-138"
@@ -110,8 +110,8 @@
       "distribute": null,
       "coldReview": false,
       "notBefore": null,
-      "claimedAtUtc": null,
-      "runId": null,
+      "claimedAtUtc": "2026-12-04T07:19:08.163Z",
+      "runId": "2026-12-04T07:13:43.408Z",
       "lastFail": null
     },
     "LEO-139": {

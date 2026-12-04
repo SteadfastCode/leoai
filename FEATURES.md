@@ -187,7 +187,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
   Check: rag-eval before/after; tests for the fallback path; backend yarn verify + yarn test.
 
 
-- [ ] **(LEO-142) Scraper: re-measure, then date-aware chunks that demote past events (needs LEO-137, LEO-138)**
+- [x] **(LEO-142) Scraper: re-measure, then date-aware chunks that demote past events (needs LEO-137, LEO-138)**
   From the 2026-11-14 scrape audit. Nothing in the pipeline knows a page's date, so an April Holy
   Week page outranks the current Sunday schedule on gbclancaster.org, and past events never fade.
   FIRST, re-evaluate: after the needed items (dead pages retired, URLs canonical), check whether
