@@ -18,6 +18,8 @@ const archivedChunkSchema = new mongoose.Schema(
     extraAnchors: { type: [String], default: [] },
     chunkIndex:  { type: Number },
     sourceUrls:  { type: [String], default: [] },
+    contentDate: { type: Date },                       // LEO-142
+    contentIsEvent: { type: Boolean, default: false },  // LEO-142
   },
   { timestamps: true }
 );

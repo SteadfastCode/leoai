@@ -18,6 +18,7 @@ const { createChromeTracker, isBoilerplate, cachedStructure } = require('./boile
 const { canonicalUrl, resolveCanonicalOrigin, inSite } = require('./canonicalUrl');
 const { orderPages, makeLinkQueue } = require('./scrapeOrder'); // LEO-138 — deterministic order
 const { withTitleHeading, mergeTargetFor, sectionLen } = require('./chunkShape'); // LEO-147
+const { createDateTracker } = require('./contentDate'); // LEO-142 — page dates + sitemap discovery
 
 const { MAX_PAGES } = require('./crawlLimits');
 const CONCURRENCY = 5; // pages fetched in parallel per batch
@@ -431,6 +432,9 @@ async function fetchPage(url, browser, cs = {}, knownHasVariants = false, pass1F
 
   const $ = cheerio.load(html);
 
+  // LEO-142 — read the page's own date BEFORE script tags go, or the JSON-LD goes with them.
+  if (cs.dates) cs.dates.note($, url);
+
   // Detect JS frameworks BEFORE removing script tags — detection reads script src attrs.
   const jsFramework = browser && detectsJsFramework($);
 
@@ -528,6 +532,7 @@ function toSentences(text) {
 // Each chunk carries: content, url, chunkIndex, pageH1, sectionH2, label, sourceUrls, extraAnchors.
 function chunkText(text, url, cs = {}) {
   const chunks = [];
+  const dated = (cs.dates && cs.dates.for(url)) || null; // LEO-142
 
   // Parse paragraphs — headings and emails are exempt from the 20-char minimum.
   // [SB] markers (semantic block elements) use a 4-char floor; strip after filtering.
@@ -579,6 +584,7 @@ function chunkText(text, url, cs = {}) {
     const lines = [`[Source: ${url}]`];
     if (pageH1) lines.push(`[H1] ${pageH1}`);
     if (h2s.length > 0) lines.push(`[H2] ${h2s.join(' / ')}`);
+    if (dated && dated.header) lines.push(dated.header); // LEO-142
     lines.push('');
     return (lines.join('\n') + '\n' + bodyParas.join('\n\n')).trim();
   }
@@ -596,6 +602,8 @@ function chunkText(text, url, cs = {}) {
       extraAnchors: [], // anchors of sections later folded in by the trailing merge (LEO-102)
       label:     h2s.length > 0 ? h2s.join(' / ') : (pageH1 || 'Intro'),
       sourceUrls: [url],
+      contentDate: dated ? dated.date : null,       // LEO-142
+      contentIsEvent: !!(dated && dated.isEvent),    // LEO-142 — only these are demoted at retrieval
     });
   }
 
@@ -908,6 +916,7 @@ async function scrapeSite(baseUrl, opts = {}) {
     console.warn(`Pass 1 structural analysis skipped: ${err.message}`);
   }
 
+  cs.dates = await createDateTracker({ baseUrl, canonOrigin, seed: queue }); // LEO-142 — sitemap lastmod + discovery
   const browser = await launchBrowser();
   const linkQueue = makeLinkQueue(queue); // LEO-138 — links enqueued in page order, not completion order
 
@@ -1065,6 +1074,7 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
     console.warn(`Pass 1 structural analysis skipped: ${err.message}`);
   }
 
+  cs.dates = await createDateTracker({ baseUrl, canonOrigin, seed: queue }); // LEO-142 — sitemap lastmod + discovery
   const browser = await launchBrowser();
   const linkQueue = makeLinkQueue(queue); // LEO-138 — links enqueued in page order, not completion order
 
