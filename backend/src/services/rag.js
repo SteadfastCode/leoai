@@ -3,6 +3,8 @@ const { embedQuery } = require('./embeddings');
 // Siblings are scored in memory; ragScore puts that score on the SAME scale as
 // the Phase 1 vectorSearchScore, and owns the sibling bar (LEO-135).
 const { siblingThresholdFor, keepSibling } = require('./ragScore');
+// Finished events go to the BACK of the retrieval order, never out of it (LEO-142).
+const { demoteStaleEvents } = require('./contentDate');
 
 const MAX_CHUNKS = 10;
 const MAX_CONTEXT_CHARS = 6000;
@@ -80,7 +82,7 @@ async function retrieveContext(domain, query, threshold = DEFAULT_THRESHOLD) {
       },
     },
     {
-      $project: { content: 1, url: 1, source: 1, chunkIndex: 1, pageH1: 1, label: 1, sectionAnchor: 1, extraAnchors: 1, score: { $meta: 'vectorSearchScore' } },
+      $project: { content: 1, url: 1, source: 1, chunkIndex: 1, pageH1: 1, label: 1, sectionAnchor: 1, extraAnchors: 1, contentDate: 1, contentIsEvent: 1, score: { $meta: 'vectorSearchScore' } },
     },
   ]);
 
@@ -102,13 +104,13 @@ async function retrieveContext(domain, query, threshold = DEFAULT_THRESHOLD) {
       domain,
       url: { $in: matchedUrls },
       source: { $nin: ['owner_reply'] },
-    }).select('content url source chunkIndex pageH1 label sectionAnchor extraAnchors embedding').lean();
+    }).select('content url source chunkIndex pageH1 label sectionAnchor extraAnchors contentDate contentIsEvent embedding').lean();
 
     for (const c of candidates) {
       if (primaryIds.has(c._id.toString())) continue;
       const { keep, score } = keepSibling(queryEmbedding, c.embedding, siblingThreshold, c.url);
       if (keep) {
-        siblings.push({ content: c.content, url: c.url, source: c.source, chunkIndex: c.chunkIndex, pageH1: c.pageH1, label: c.label, sectionAnchor: c.sectionAnchor, extraAnchors: c.extraAnchors, score });
+        siblings.push({ content: c.content, url: c.url, source: c.source, chunkIndex: c.chunkIndex, pageH1: c.pageH1, label: c.label, sectionAnchor: c.sectionAnchor, extraAnchors: c.extraAnchors, contentDate: c.contentDate, contentIsEvent: c.contentIsEvent, score });
       }
     }
     siblings.sort((a, b) => b.score - a.score);
@@ -118,7 +120,7 @@ async function retrieveContext(domain, query, threshold = DEFAULT_THRESHOLD) {
   const pageChunks  = relevant.filter(c => c.source !== 'owner_reply');
   const replyChunks = relevant.filter(c => c.source === 'owner_reply');
 
-  const { context, sources } = packContext([...pageChunks, ...siblings], MAX_CONTEXT_CHARS);
+  const { context, sources } = packContext(demoteStaleEvents([...pageChunks, ...siblings]), MAX_CONTEXT_CHARS);
 
   let ownerReplyContext = '';
   for (const chunk of replyChunks) {

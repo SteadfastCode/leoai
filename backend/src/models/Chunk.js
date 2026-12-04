@@ -14,6 +14,13 @@ const chunkSchema = new mongoose.Schema(
     extraAnchors: { type: [String], default: [] }, // anchors of sections folded into this chunk by the trailing merge (LEO-102) — their [H2] text travels with the body, so without this their DOM ids leave the corpus entirely
     chunkIndex: { type: Number }, // position within page — used for sibling-range narrowing in tree retrieval
     sourceUrls: { type: [String], default: [] }, // contributing page URLs — single-URL chunks have [url]; group chunks list all member pages
+    // LEO-142 — the date the PAGE declares about itself (JSON-LD, <time datetime>, /YYYY/MM/ path,
+    // sitemap lastmod). Absent on every chunk written before LEO-142 and on every page that
+    // declares no date, which retrieval reads as 'undated' — the right starting point.
+    contentDate: { type: Date },
+    // True only when that date came from an EVENT: those are the ones retrieval demotes once
+    // they are past. An old article keeps its date in the header and its place in the ranking.
+    contentIsEvent: { type: Boolean, default: false },
   },
   { timestamps: true }
 );
