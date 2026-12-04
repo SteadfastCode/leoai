@@ -96,7 +96,7 @@
     "LEO-139": {
       "order": 6,
       "title": "RAG: re-measure, then replace the hard cutoff with top-3 above a floor (needs LEO-135, LEO-136, LEO-137, LEO-138)",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-139",
