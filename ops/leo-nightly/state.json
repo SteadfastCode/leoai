@@ -76,7 +76,7 @@
     "LEO-169": {
       "order": 5,
       "title": "Stripping only happens when a page is re-chunked, but a smart rescrape re-embeds only changed, pr…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-169",

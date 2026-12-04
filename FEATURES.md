@@ -177,15 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-169) Stripping only happens when a page is re-chunked, but a smart rescrape re-embeds only changed, pr…**
-  Found by the grader of LEO-141 (medium, backend/src/services/boilerplate.js:36). Stripping only
-  happens when a page is re-chunked, but a smart rescrape re-embeds only changed, priority or
-  stale pages (staleDays defaults to 0 = disabled), so the boilerplate stays in the stored chunks
-  of every unchanged page forever. The measured case the item is about — the reCAPTCHA notice in
-  139 harvestlanefarmmarket.com chunks — is not cleaned by any number of LeoRefresh runs; only a
-  superadmin force scrape clears it (and that path then loses the hours chunk, see the first
-  finding). The header's claim that a crawl 'converges on the next refresh' and the item's 'strip
-  them from every chunk' are both unmet for existing corpora, and nothing backfills.
 - [ ] **(LEO-170) Every detected fingerprint is stripped from every page, but the preserved copy is capped: buildSi…**
   Found by the grader of LEO-141 (medium, backend/src/services/boilerplate.js:164). Every detected
   fingerprint is stripped from every page, but the preserved copy is capped: buildSiteWideContent
@@ -1022,6 +1013,15 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-169) Stripping only happens when a page is re-chunked, but a smart rescrape re-embeds only changed, pr…** (routine 2026-12-04, fcaa595)
+  Found by the grader of LEO-141 (medium, backend/src/services/boilerplate.js:36). Stripping only
+  happens when a page is re-chunked, but a smart rescrape re-embeds only changed, priority or
+  stale pages (staleDays defaults to 0 = disabled), so the boilerplate stays in the stored chunks
+  of every unchanged page forever. The measured case the item is about — the reCAPTCHA notice in
+  139 harvestlanefarmmarket.com chunks — is not cleaned by any number of LeoRefresh runs; only a
+  superadmin force scrape clears it (and that path then loses the hours chunk, see the first
+  finding). The header's claim that a crawl 'converges on the next refresh' and the item's 'strip
+  them from every chunk' are both unmet for existing corpora, and nothing backfills.
 - [x] **(LEO-168) In rescrapeSite thin-page detection uses estimateContentLen(text), which calls keepPara WITHOUT c…** (routine 2026-12-04, 99af65a)
   Found by the grader of LEO-141 (high, backend/src/services/scraper.js:1092). In rescrapeSite
   thin-page detection uses estimateContentLen(text), which calls keepPara WITHOUT cs and therefore
