@@ -55,14 +55,44 @@
 // a 4-page site cannot have a third of its prose called chrome. And a stripped
 // block is never destroyed: it is in the 'Site-wide info' chunk.
 //
+// Why an unchanged page is re-chunked (LEO-169). Stripping happens where
+// keepPara runs, i.e. only for a page the crawl re-chunks — and a smart
+// rescrape re-chunks only the pages whose RAW text hashed differently (plus the
+// priority and, when staleDays is set, the stale ones). The strip set is cached
+// on the Entity and applied from the NEXT crawl on, so on that next crawl every
+// page that carries the chrome hashes exactly as before and is skipped: the
+// reCAPTCHA notice measured in 139 harvestlanefarmmarket.com chunks survives
+// every LeoRefresh there will ever be. Nothing backfilled it; only a superadmin
+// force scrape, which re-chunks everything, cleared it.
+//
+// So a page records WHICH of the strip set it was last chunked against, as a
+// stamp over the fingerprints actually found in its own text (chromeStamp —
+// '' when none, which is also how a row written before the field reads). A
+// crawl re-chunks a page whose stamp no longer matches, content hash or not.
+// Consequences of stamping the fingerprints PRESENT IN THIS PAGE rather than
+// the whole set:
+//   * a page carrying no chrome is never re-chunked by this, so growing the set
+//     costs re-embeds only on the pages the new block is actually on;
+//   * it converges — one refresh cleans the corpus, and the refresh after it
+//     finds every stamp current and re-chunks nothing;
+//   * it is scoped to this mechanism. A stamp over the post-keepPara text would
+//     also catch consent-list and crawlSettings changes, at the price of
+//     re-embedding whole corpora whenever any paragraph filter is touched.
+// A block the site STOPS repeating moves the stamp too, so the page is
+// re-chunked and gets its paragraph back.
+//
 // Debug tiers — BOILERPLATE_LOG_LEVEL = off | light | normal | verbose:
 //   off              nothing
 //   light (default)  one line when the crawl's set is computed and one when a
 //                    cached Pass-1 answer is reused, each naming the SOURCE —
 //                    the block's first 70 chars and the page count behind it,
 //                    or the date the cached selectors were stored; plus one per
-//                    chunk siteWideChunks() emits, naming what produced it
-//   normal           adds every block the threshold rejected, with its count
+//                    chunk siteWideChunks() emits, naming what produced it;
+//                    plus one per crawl counting the pages re-chunked on their
+//                    chrome stamp alone (LEO-169)
+//   normal           adds every block the threshold rejected, with its count,
+//                    and names each of those re-chunked pages with the stamp
+//                    its stored chunks carry and the one this crawl computed
 //   verbose          adds a line per page whose text contributed a fingerprint
 //
 // Unit-tested in backend/test/boilerplate.test.js against fixture "sites".
@@ -146,6 +176,34 @@ function isBoilerplate(p, cs = {}) {
   return known.has(fingerprint(p));
 }
 
+/**
+ * Which of `known` this page's own text carries, as one stable stamp (LEO-169).
+ *
+ * This is the record of what a page was last CHUNKED against: compare the stamp
+ * stored on its ScrapedPage row with the stamp this crawl computes and a page
+ * whose stored chunks still hold chrome stands out, even though its raw text
+ * hashes exactly as before. See the header note.
+ *
+ * '' means "this crawl strips nothing from this page" — no known set, or none of
+ * it is on the page. A row written before the field existed has no stamp, which
+ * reads as '' too, so a chrome-free page is never re-chunked just to learn that.
+ * Segmentation is toParagraphs, the same splitter note() tallied the set over.
+ */
+function chromeStamp(text, known) {
+  const set = known && typeof known.has === 'function'
+    ? known
+    : new Set(Array.isArray(known) ? known : []);
+  if (set.size === 0) return '';
+  const hits = new Set();
+  for (const p of toParagraphs(String(text ?? ''))) {
+    if (!eligible(p)) continue;
+    const fp = fingerprint(p);
+    if (set.has(fp)) hits.add(fp);
+  }
+  if (hits.size === 0) return '';
+  return crypto.createHash('sha256').update([...hits].sort().join(',')).digest('hex').slice(0, 16);
+}
+
 // Blocks that carry the information a visitor actually asks for go into the
 // 'Site-wide info' chunk first, so a cap can only ever drop the dross.
 const INFO_RE = [
@@ -202,6 +260,10 @@ function buildSiteWideContent(blocks, baseUrl) {
  * `note(pages)` — tally one batch of fetched pages. Called with RAW page text,
  *   before any filtering, so the recomputed set is self-correcting: a block the
  *   site has stopped repeating falls out and goes back to living in its page.
+ * `stamp({ url, text }, storedStamp)` — `{ stamp, stale }` for one page: the chrome this
+ *   crawl strips from it, and whether that differs from what its stored chunks
+ *   were built against (LEO-169). `stale` is the crawl's cue to re-chunk a page
+ *   whose content hash did not move.
  * `report()` — the set for the next crawl, plus the blocks behind it.
  * `siteWideChunks(embed)` — the crawl's embedded site-wide chunks, or [].
  */
@@ -209,6 +271,16 @@ function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
   const knownSet = new Set(Array.isArray(known) ? known : []);
   const tally = new Map(); // fingerprint → { text, pages }
   let pageCount = 0;
+  let stampStale = 0; // pages this crawl re-chunks on their stamp alone (LEO-169)
+
+  function stamp(page = {}, storedStamp = '') {
+    const now = chromeStamp(page.text, knownSet);
+    const was = storedStamp || '';
+    if (now === was) return { stamp: now, stale: false };
+    stampStale += 1;
+    debug('normal', `${domain || baseUrl}: re-chunking ${page.url || 'a page'} with no content change — source: its stored chunks were built against chrome stamp ${was || '(none)'}, this crawl strips ${now || '(none)'}`);
+    return { stamp: now, stale: true };
+  }
 
   function note(pages = []) {
     for (const page of pages) {
@@ -255,6 +327,9 @@ function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
     }
     if (pageCount < MIN_SITE_PAGES) {
       debug('light', `${domain || baseUrl}: no site-wide pass — source: ${pageCount} page(s) crawled, under the ${MIN_SITE_PAGES}-page floor`);
+    }
+    if (stampStale > 0) {
+      debug('light', `${domain || baseUrl}: ${stampStale} page(s) re-chunked with no content change — source: their stored chunks were built against a different chrome stamp (LEO-169 backfill)`);
     }
     return {
       fingerprints: hits.map((h) => h.fp),
@@ -319,7 +394,7 @@ function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
     return out;
   }
 
-  return { known: knownSet, note, report, siteWideChunks, detected };
+  return { known: knownSet, note, stamp, report, siteWideChunks, detected };
 }
 
 /**
@@ -372,6 +447,7 @@ function chromeUpdate({ siteChrome = null, pass1Filters = null } = {}) {
 module.exports = {
   createChromeTracker,
   isBoilerplate,
+  chromeStamp,
   buildSiteWideContent,
   siteWideUrlFor,
   cachedStructure,

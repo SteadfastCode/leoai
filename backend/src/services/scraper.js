@@ -1042,6 +1042,8 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
   const cs = { ...cs0, boilerplate: chrome.known };
   // Key stored hashes by urlKey (hostname+pathname) to match normalization
   const storedHashMap = new Map(storedPages.map((p) => [urlKey(p.url), p.contentHash]));
+  // The site-wide chrome each page's STORED chunks were built against (LEO-169)
+  const storedStampMap = new Map(storedPages.map((p) => [urlKey(p.url), p.chromeStamp || '']));
   // Pages tagged from a previous crawl as having variants — skip trigger detection, always sweep
   const variantUrlKeys = new Set(storedPages.filter(p => p.hasVariants).map(p => urlKey(p.url)));
   // Pages older than crawlSettings.staleDays — re-embedded even if the hash matches (LEO-029)
@@ -1101,11 +1103,12 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
           const hashChanged = storedHashMap.get(urlKey(url)) !== hash;
           const isThin      = estimateContentLen(text, cs) < THIN_PAGE_THRESHOLD;
           const staleRefresh = staleUrlKeys.has(urlKey(url));
-          const needsRefresh = hashChanged || staleRefresh;
+          const { stamp: chromeStamp, stale: chromeStale } = chrome.stamp({ url, text }, storedStampMap.get(urlKey(url))); // LEO-169
+          const needsRefresh = hashChanged || staleRefresh || chromeStale;
           const docKnown     = hashChanged ? null : storedHashMap; // LEO-144 — changed page ⇒ re-read its documents
 
           if (!text.trim()) failedUrls.push(noteEmptyAfterRender(url));
-          const pageEntry = { url, text, hash, priority: isPriority ? 'high' : 'normal', usedPuppeteer, hasVariants: !!hasVariants, contentChanged: hashChanged, staleRefresh };
+          const pageEntry = { url, text, hash, priority: isPriority ? 'high' : 'normal', usedPuppeteer, hasVariants: !!hasVariants, contentChanged: hashChanged, staleRefresh, chromeStamp, chromeStale };
           allPageData.push(pageEntry);
 
           if (!isThin) {
@@ -1175,7 +1178,7 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
   // persistRescrapeResult as "the site deleted this page" and cleared from the corpus for good.
   const lateThinUrls = new Set(lateThin.map(p => p.url));
   const allThinPages = allPageData.filter(p => lateThinUrls.has(p.url) || estimateContentLen(p.text, cs) < THIN_PAGE_THRESHOLD);
-  const changedThinUrls = new Set(allThinPages.filter(p => p.contentChanged || p.staleRefresh || lateThinUrls.has(p.url)).map(p => p.url));
+  const changedThinUrls = new Set(allThinPages.filter(p => p.contentChanged || p.staleRefresh || p.chromeStale || lateThinUrls.has(p.url)).map(p => p.url));
 
   // Group all thin pages; identify which groups contain at least one changed page
   const thinGroups = new Map(); // groupUrl → pages[]
@@ -1220,8 +1223,8 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
     unchangedUrls,
     // pageHashUpdates covers ALL changed pages (normal + thin) for ScrapedPage record updates
     pageHashUpdates: allPageData
-      .filter(p => p.contentChanged || p.staleRefresh || (isPriorityUrl(p.url) && p.text.length >= THIN_PAGE_THRESHOLD))
-      .map(p => ({ url: p.url, hash: p.hash, priority: p.priority, usedPuppeteer: p.usedPuppeteer, contentChanged: p.contentChanged }))
+      .filter(p => p.contentChanged || p.staleRefresh || p.chromeStale || (isPriorityUrl(p.url) && p.text.length >= THIN_PAGE_THRESHOLD))
+      .map(p => ({ url: p.url, hash: p.hash, priority: p.priority, usedPuppeteer: p.usedPuppeteer, contentChanged: p.contentChanged, chromeStamp: p.chromeStamp }))
       .concat(docResult.pages),
     durationMs: Date.now() - startedAt,
   };

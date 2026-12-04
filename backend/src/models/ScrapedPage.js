@@ -10,6 +10,14 @@ const scrapedPageSchema = new mongoose.Schema(
     usedPuppeteer:{ type: Boolean, default: false },
     hasVariants:  { type: Boolean, default: false },
     chunkCount:   { type: Number, default: 0 },
+    // The site-wide chrome (LEO-141) this page's stored chunks were last chunked
+    // AGAINST, as a stamp over the fingerprints found in its own text (LEO-169).
+    // A crawl re-chunks a page whose stamp no longer matches even when its
+    // content hash does, which is what backfills the strip into pages the site
+    // itself never changes. Absent on every row written before LEO-169, and ''
+    // on a page carrying no chrome — the same value, so neither is re-chunked
+    // for the sake of learning it. See services/boilerplate.js.
+    chromeStamp:  { type: String, default: '' },
     // Report-only LeoScan findings for this page's chunks (LEO-060): rule
     // names, never the matched text. Rewritten on every crawl, so a page
     // that stops tripping clears itself on the next pass.

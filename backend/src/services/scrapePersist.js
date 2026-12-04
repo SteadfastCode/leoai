@@ -373,7 +373,7 @@ async function persistRescrapeResult({ domain, result, io = null }) {
     // Every URL the loop below owns, changed or embed-skipped. The sweep-verdict
     // pass further down covers the pages this run looked at that it never reaches.
     const hashUpdateUrls = new Set(pageHashUpdates.map((p) => p.url));
-    for (const { url: pageUrl, hash, priority, usedPuppeteer, hasVariants, contentChanged } of pageHashUpdates) {
+    for (const { url: pageUrl, hash, priority, usedPuppeteer, hasVariants, contentChanged, chromeStamp } of pageHashUpdates) {
       // Embedding failed for this page — leave its old chunks AND its old contentHash
       // intact so the next rescrape retries. Only bump lastScrapedAt to record we looked.
       if (skippedUrls.has(pageUrl)) {
@@ -409,6 +409,13 @@ async function persistRescrapeResult({ domain, result, io = null }) {
       // `!!undefined` would clear the flag on every rescrape of a variant page,
       // so only write it when the caller actually supplied a value.
       if (hasVariants !== undefined) update.hasVariants = !!hasVariants;
+      // The chrome these chunks were just built against (LEO-169). Same guard:
+      // a caller that reports no stamp leaves the stored one alone rather than
+      // blanking it, which would re-chunk the page again on the next crawl.
+      // Reached only below the skippedUrls `continue` above — a page whose
+      // embedding failed keeps its old stamp with its old hash and chunks, so
+      // the next crawl retries it.
+      if (chromeStamp !== undefined) update.chromeStamp = chromeStamp;
       if (contentChanged) update.lastChangedAt = new Date();
 
       await ScrapedPage.findOneAndUpdate({ domain, url: pageUrl }, update, { upsert: true });
