@@ -177,17 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-167) The site-wide strip runs inside keepPara, so it removes footer hours blocks before buildHoursChun…**
-  Found by the grader of LEO-141 (high, backend/src/services/scraper.js:703). The site-wide strip
-  runs inside keepPara, so it removes footer hours blocks before buildHoursChunk (LEO-018) ever
-  sees them: chunkText builds allParas with keepPara(p, cs) and passes that list to
-  buildHoursChunk, so a 'Monday - Saturday / 7 am - 2 pm' footer repeated on >=40% of pages is
-  gone from every page's paragraph list and no dedicated '[H2] Hours' chunk is produced on any
-  crawl after the first (including force scrapes, which also pass the cached fingerprints). The
-  text survives only inside the mixed 1700-char 'Site-wide info' chunk — exactly the low-scoring
-  mixed-chunk situation LEO-018 measured at 0.68 vs 0.79 — so the repo's top known issue ('RAG
-  misses what are your hours?') is re-opened, and no test covers the interaction (the fixture
-  FOOTER is a single >80-char line, which buildHoursChunk skips).
 - [ ] **(LEO-168) In rescrapeSite thin-page detection uses estimateContentLen(text), which calls keepPara WITHOUT c…**
   Found by the grader of LEO-141 (high, backend/src/services/scraper.js:1092). In rescrapeSite
   thin-page detection uses estimateContentLen(text), which calls keepPara WITHOUT cs and therefore
@@ -1046,6 +1035,17 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-167) The site-wide strip runs inside keepPara, so it removes footer hours blocks before buildHoursChun…** (routine 2026-12-04, a357ea6)
+  Found by the grader of LEO-141 (high, backend/src/services/scraper.js:703). The site-wide strip
+  runs inside keepPara, so it removes footer hours blocks before buildHoursChunk (LEO-018) ever
+  sees them: chunkText builds allParas with keepPara(p, cs) and passes that list to
+  buildHoursChunk, so a 'Monday - Saturday / 7 am - 2 pm' footer repeated on >=40% of pages is
+  gone from every page's paragraph list and no dedicated '[H2] Hours' chunk is produced on any
+  crawl after the first (including force scrapes, which also pass the cached fingerprints). The
+  text survives only inside the mixed 1700-char 'Site-wide info' chunk — exactly the low-scoring
+  mixed-chunk situation LEO-018 measured at 0.68 vs 0.79 — so the repo's top known issue ('RAG
+  misses what are your hours?') is re-opened, and no test covers the interaction (the fixture
+  FOOTER is a single >80-char line, which buildHoursChunk skips).
 - [x] **(LEO-140) RAG: re-measure, then rerank vector candidates with Voyage rerank (needs LEO-139)** (routine 2026-12-04, 1d60064)
   From the 2026-11-14 scrape audit. Vector search alone ranks a stale Holy Week page above current
   service times, and natural phrasings score 0.63-0.74. A reranker scores each (query, chunk) pair

@@ -76,7 +76,7 @@
     "LEO-167": {
       "order": 5,
       "title": "The site-wide strip runs inside keepPara, so it removes footer hours blocks before buildHoursChun…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-167",
