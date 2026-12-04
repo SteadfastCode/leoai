@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-169) Stripping only happens when a page is re-chunked, but a smart rescrape re-embeds only changed, pr…**
+- [x] **(LEO-169) Stripping only happens when a page is re-chunked, but a smart rescrape re-embeds only changed, pr…**
   Found by the grader of LEO-141 (medium, backend/src/services/boilerplate.js:36). Stripping only
   happens when a page is re-chunked, but a smart rescrape re-embeds only changed, priority or
   stale pages (staleDays defaults to 0 = disabled), so the boilerplate stays in the stored chunks
