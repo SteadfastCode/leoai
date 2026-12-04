@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-167) The site-wide strip runs inside keepPara, so it removes footer hours blocks before buildHoursChun…**
+- [x] **(LEO-167) The site-wide strip runs inside keepPara, so it removes footer hours blocks before buildHoursChun…**
   Found by the grader of LEO-141 (high, backend/src/services/scraper.js:703). The site-wide strip
   runs inside keepPara, so it removes footer hours blocks before buildHoursChunk (LEO-018) ever
   sees them: chunkText builds allParas with keepPara(p, cs) and passes that list to
