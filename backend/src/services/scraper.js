@@ -1006,8 +1006,8 @@ async function scrapeSite(baseUrl, opts = {}) {
       if (thinGroupChunks.length > 0 && onChunks) await onChunks(thinGroupChunks, []);
     }
 
-    const siteWide = await tryEmbed(() => chrome.siteWideChunk(embedTexts), [], skippedUrls, null); // LEO-141 — one copy of the repeated blocks
-    if (siteWide && onChunks) await onChunks([siteWide], []);
+    const siteWide = await tryEmbed(() => chrome.siteWideChunks(embedTexts), [], skippedUrls, []); // LEO-141/167 — one copy of the repeated blocks, plus their hours table
+    if (siteWide.length > 0 && onChunks) await onChunks(siteWide, []);
 
     // One hop to the documents those pages linked (LEO-144) — brochures, menus
     docResult = await embedLinkedDocs(docLinks, { chunkText, cs, known: docKnown });
@@ -1199,12 +1199,12 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
   // documents were never noted unless their linking page changed; of those, one
   // whose text still hashes to the stored hash is not re-embedded.
   const docResult = await embedLinkedDocs(docLinks, { chunkText, cs, known: storedHashMap });
-  const siteWideChunk = await tryEmbed(() => chrome.siteWideChunk(embedTexts), [], skippedUrls, null); // LEO-141
+  const siteWideChunks = await tryEmbed(() => chrome.siteWideChunks(embedTexts), [], skippedUrls, []); // LEO-141/167
 
   return {
     embeddedChunks: [...embeddedChunks, ...docResult.chunks],
     thinGroupChunks,
-    siteWideChunk,
+    siteWideChunks,
     siteChrome: chrome.report(), pass1Filters,
     skippedUrls,
     failedUrls,

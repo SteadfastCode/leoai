@@ -12,6 +12,11 @@
 // and, on exactly two pages, one staff member's bio — the per-person-bio
 // regression 0a0ab27 fixed, which must not come back.
 //
+// The fixture FOOTER is deliberately ONE long line, so it exercises the strip
+// without tripping buildHoursChunk's 80-char line gate. The LEO-167 tests layer
+// a real <br>-separated footer hours block on top of the same site, because that
+// is the shape the strip used to swallow whole.
+//
 // No DB, no network, no browser: the embedding call is injected.
 
 const test = require('node:test');
@@ -31,6 +36,7 @@ const {
 } = require('../src/services/boilerplate');
 
 const { chunkText, buildGroupChunks } = require('../src/services/scraper');
+const { buildHoursChunk } = require('../src/services/hoursChunk');
 
 const RECAPTCHA = 'This site is protected by reCAPTCHA and the Google Privacy Policy and Terms of Service apply.';
 const FOOTER = 'Grace Baptist Church · 123 Lititz Pike, Lancaster, PA 17601 · (717) 555-0142 · Sunday worship 9:30 AM and 10:45 AM';
@@ -62,6 +68,15 @@ function fixtureSite() {
   pages.push(page('https://gbc.test/staff', ['[H1] Our Staff', BIO]));
   pages.push(page('https://gbc.test/staff/kelly-robinson', ['[H1] Kelly Robinson', BIO]));
   return pages;
+}
+
+// The dosiedough.com footer, in the shape LEO-143's toParagraphs emits for a
+// <br>-separated block: one paragraph, one short line each.
+const HOURS = 'Monday - Saturday\n7 am - 2 pm\nSunday\n8 am - 2 pm';
+
+/** The fixture site with that block appended to every page. */
+function hoursSite(block = `[SB]${HOURS}`) {
+  return fixtureSite().map((p) => ({ url: p.url, text: [p.text, block].join('\n\n') }));
 }
 
 test('a block on most pages of the fixture site is detected; a two-page bio is not', () => {
@@ -123,8 +138,11 @@ test("the 'Site-wide info' chunk keeps the footer and omits the consent banner",
   assert.ok(content.indexOf(FOOTER) < content.indexOf(NAV));
 
   let asked = null;
-  const chunk = await chrome.siteWideChunk(async (texts) => { asked = texts; return [[0.1, 0.2]]; });
+  // One text, because this fixture's footer is a single long line — see LEO-167
+  // below for the site whose footer also yields a standalone hours chunk.
+  const [chunk, ...rest] = await chrome.siteWideChunks(async (texts) => { asked = texts; return [[0.1, 0.2]]; });
   assert.equal(asked.length, 1, 'one embedding call, one chunk');
+  assert.deepEqual(rest, []);
   assert.equal(chunk.url, 'https://gbc.test/#site-wide');
   assert.equal(chunk.url, siteWideUrlFor('https://gbc.test/anything?x=1'));
   assert.equal(chunk.label, 'Site-wide info');
@@ -135,11 +153,11 @@ test("the 'Site-wide info' chunk keeps the footer and omits the consent banner",
 test('no detected blocks means no chunk, and a missing embedder means no chunk', async () => {
   const empty = createChromeTracker({ baseUrl: 'https://gbc.test' });
   empty.note(fixtureSite().slice(0, 2));
-  assert.equal(await empty.siteWideChunk(async () => [[0]]), null);
+  assert.deepEqual(await empty.siteWideChunks(async () => [[0]]), []);
 
   const full = createChromeTracker({ baseUrl: 'https://gbc.test' });
   full.note(fixtureSite());
-  assert.equal(await full.siteWideChunk(undefined), null);
+  assert.deepEqual(await full.siteWideChunks(undefined), []);
   assert.equal(buildSiteWideContent([], 'https://gbc.test'), null);
 });
 
@@ -183,6 +201,69 @@ test('a known block is stripped from thin-page cards too (they skip the old dedu
   assert.ok(!after.includes('717) 555-0142'));
   assert.ok(after.includes('Kelly Robinson') && after.includes('kelly@gbc.test'), 'the card keeps its name and email');
   assert.ok(after.includes('Senior Pastor') && after.includes('Office Manager'));
+});
+
+test('footer hours are stripped from every page and kept as their own site-wide chunk (LEO-167)', async () => {
+  const chrome = createChromeTracker({ baseUrl: 'https://gbc.test/', domain: 'gbc.test' });
+  chrome.note(hoursSite());
+  const fps = chrome.report().fingerprints;
+  assert.ok(fps.includes(fingerprint(HOURS)), 'a repeated footer hours block IS site-wide chrome');
+
+  // The premise. Once those fingerprints are in hand, keepPara removes the block
+  // before chunkText hands its paragraph list to buildHoursChunk, so NO page can
+  // produce an hours chunk — on any crawl after the first, force scrapes included.
+  const pageText = ['[H1] Contact', 'The church office is open through the week and the quickest way to reach anyone is the phone number below.', `[SB]${HOURS}`].join('\n\n');
+  const cs = { boilerplate: new Set(fps) };
+  const labels = (chunks) => chunks.map((c) => c.label);
+  assert.ok(labels(chunkText(pageText, 'https://gbc.test/contact', {})).includes('Hours'), 'without the strip the page produced one');
+  assert.equal(labels(chunkText(pageText, 'https://gbc.test/contact', cs)).includes('Hours'), false, 'with it, no page does');
+
+  // The fix: the site-wide pass emits it, alongside the 'Site-wide info' chunk.
+  const asked = [];
+  const chunks = await chrome.siteWideChunks(async (texts) => { asked.push(texts); return texts.map((_t, i) => [i]); });
+  assert.equal(asked.length, 1, 'still ONE embedding call for the crawl');
+  assert.equal(chunks.length, 2);
+  assert.equal(chunks[0].label, 'Site-wide info');
+
+  const hours = chunks[1];
+  assert.equal(hours.label, 'Hours');
+  assert.equal(hours.sectionH2, 'Hours');
+  assert.equal(hours.pageH1, 'Site-wide info');
+  assert.equal(hours.chunkIndex, 1);
+  assert.equal(hours.url, chunks[0].url, 'same synthetic url — scrapePersist replaces them as one set');
+  assert.equal(hours.url, siteWideUrlFor('https://gbc.test/'));
+  assert.deepEqual(hours.embedding, [1]);
+  assert.deepEqual(hours.sourceUrls, [hours.url]);
+  assert.match(hours.content, /\[H2\] Hours/);
+  assert.match(hours.content, /Monday - Saturday: 7 am - 2 pm/);
+  assert.match(hours.content, /Sunday: 8 am - 2 pm/);
+  // The point of a dedicated chunk is that nothing else rides along.
+  assert.ok(!hours.content.includes('reCAPTCHA'));
+  assert.ok(!hours.content.includes('Ministries'));
+});
+
+test('a day line and a time line in separate blocks still pair — page order, not rank (LEO-167)', async () => {
+  // The cheerio path separates every block with a blank line, so the same footer
+  // arrives as two one-line paragraphs. detected() returns them RANKED, and
+  // ranked they sort apart ('9 am - 4 pm' first, 'Tuesday - Saturday' last),
+  // which is exactly the ordering buildHoursChunk cannot pair.
+  const chrome = createChromeTracker({ baseUrl: 'https://gbc.test/', domain: 'gbc.test' });
+  chrome.note(hoursSite(['Tuesday - Saturday', '9 am - 4 pm'].join('\n\n')));
+
+  const ranked = chrome.detected().map((h) => h.text);
+  assert.ok(ranked.indexOf('9 am - 4 pm') < ranked.indexOf('Tuesday - Saturday'), 'ranked, the time line comes first');
+  assert.equal(buildHoursChunk(ranked, 'https://gbc.test/#site-wide'), null, 'and ranked, nothing pairs');
+
+  const chunks = await chrome.siteWideChunks(async (texts) => texts.map((_t, i) => [i]));
+  assert.equal(chunks.length, 2, 'in page order it pairs');
+  assert.match(chunks[1].content, /Tuesday - Saturday: 9 am - 4 pm/);
+});
+
+test('a site-wide block set with no hours yields the info chunk alone', async () => {
+  const chrome = createChromeTracker({ baseUrl: 'https://gbc.test/', domain: 'gbc.test' });
+  chrome.note(fixtureSite());
+  const chunks = await chrome.siteWideChunks(async (texts) => texts.map(() => [0]));
+  assert.deepEqual(chunks.map((c) => c.label), ['Site-wide info']);
 });
 
 test('cachedStructure reuses a stored Pass-1 answer and recomputes a stale one', async () => {

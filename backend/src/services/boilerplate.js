@@ -36,6 +36,18 @@
 // next one. A first-ever crawl of a site strips nothing and converges on the
 // next refresh; it still gets its 'Site-wide info' chunk immediately.
 //
+// Why the hours get their own chunk (LEO-167). A small-business site publishes
+// its opening hours in the footer, which makes them site-wide chrome BY
+// DEFINITION — so isBoilerplate, called from keepPara, strips them from every
+// page's paragraph list before chunkText hands that list to buildHoursChunk
+// (LEO-018). No page produces a dedicated '[H2] Hours' chunk on any crawl after
+// the first, nor on a force scrape, which also passes the cached fingerprints.
+// The text survives only inside the mixed 1700-char 'Site-wide info' chunk —
+// exactly the 0.68-vs-0.79 case LEO-018 measured for "what are your hours?", the
+// repo's top known retrieval miss. So siteWideChunks() builds the hours chunk
+// here as well, from the blocks this tracker tallied over RAW page text: the one
+// place in the pipeline where the footer is still intact.
+//
 // Why bios are safe (0a0ab27). Headings are never eligible — "H1/H2/H3 are
 // always exempt from dedup" is a repo-wide invariant — and a bio that appears
 // on a listing page and its own detail page is on 2 pages, under MIN_PAGES. The
@@ -48,7 +60,8 @@
 //   light (default)  one line when the crawl's set is computed and one when a
 //                    cached Pass-1 answer is reused, each naming the SOURCE —
 //                    the block's first 70 chars and the page count behind it,
-//                    or the date the cached selectors were stored
+//                    or the date the cached selectors were stored; plus one per
+//                    chunk siteWideChunks() emits, naming what produced it
 //   normal           adds every block the threshold rejected, with its count
 //   verbose          adds a line per page whose text contributed a fingerprint
 //
@@ -57,6 +70,7 @@
 const crypto = require('crypto');
 const { toParagraphs } = require('./scheduleLines');
 const { isConsentParagraph } = require('./consentStrip');
+const { buildHoursChunk } = require('./hoursChunk'); // LEO-167
 
 // A block on >= MIN_RATIO of the crawl's pages, on at least MIN_PAGES of them,
 // is site-wide. The item's numbers: "~40% of pages (min 3)".
@@ -189,7 +203,7 @@ function buildSiteWideContent(blocks, baseUrl) {
  *   before any filtering, so the recomputed set is self-correcting: a block the
  *   site has stopped repeating falls out and goes back to living in its page.
  * `report()` — the set for the next crawl, plus the blocks behind it.
- * `siteWideChunk(embed)` — one embedded chunk, or null.
+ * `siteWideChunks(embed)` — the crawl's embedded site-wide chunks, or [].
  */
 function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
   const knownSet = new Set(Array.isArray(known) ? known : []);
@@ -220,8 +234,12 @@ function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
     if (pageCount < MIN_SITE_PAGES) return [];
     const floor = Math.max(MIN_PAGES, Math.ceil(MIN_RATIO * pageCount));
     const hits = [];
+    // `order` is the tally's insertion order, i.e. the order the blocks appear in
+    // the page text. Carried on every hit because this list is returned RANKED
+    // and siteWideChunks needs the page order back (LEO-167).
+    let order = 0;
     for (const [fp, entry] of tally) {
-      if (entry.pages >= floor) hits.push({ fp, text: entry.text, pages: entry.pages });
+      if (entry.pages >= floor) hits.push({ fp, text: entry.text, pages: entry.pages, order: order++ });
       else if (entry.pages >= MIN_PAGES) {
         debug('normal', `${domain || baseUrl}: kept "${entry.text.slice(0, 70)}" — source: on ${entry.pages}/${pageCount} pages, under the ${floor}-page floor`);
       }
@@ -246,32 +264,62 @@ function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
   }
 
   /**
-   * The crawl's single 'Site-wide info' chunk, embedded. `embed` is injected
+   * The crawl's site-wide chunks, embedded in ONE call. `embed` is injected
    * (scraper.js passes embeddings.embedTexts) so this module stays testable
-   * without a network call.
+   * without a network call. Returns [] when there is nothing to keep.
+   *
+   *   [0]  the 'Site-wide info' chunk — one copy of every repeated block.
+   *   [1]  a dedicated '[H2] Hours' chunk, when those blocks hold an hours
+   *        table (LEO-167 — see the header note).
+   *
+   * Both are filed at the same synthetic url, so scrapePersist replaces them as
+   * one set and the insert-before-delete there stays a single operation.
    */
-  async function siteWideChunk(embed) {
+  async function siteWideChunks(embed) {
     const hits = detected();
-    if (hits.length === 0 || typeof embed !== 'function') return null;
+    if (hits.length === 0 || typeof embed !== 'function') return [];
     const content = buildSiteWideContent(hits, baseUrl);
-    if (!content) return null;
+    if (!content) return [];
     const url = siteWideUrlFor(baseUrl);
-    const [embedding] = await embed([content]);
-    if (!embedding) return null;
-    debug('light', `${domain || baseUrl}: 'Site-wide info' chunk built — source: ${hits.length} site-wide block(s), ${content.length} chars, filed at ${url}`);
-    return {
+
+    // First-seen order, NOT the ranked order buildSiteWideContent wants: a
+    // <br>-separated footer reaches the tally as a day line and then a time
+    // line, and buildHoursChunk pairs those two by adjacency. Ranked, they sort
+    // apart and it returns null. The hours chunk is also built from every
+    // detected block, not from buildSiteWideContent's capped list, so
+    // MAX_CHUNK_LEN can never drop the hours and leave nothing behind.
+    const inPageOrder = [...hits].sort((a, b) => a.order - b.order).map((h) => h.text);
+    const hours = buildHoursChunk(inPageOrder, url);
+
+    const texts = hours ? [content, hours.content] : [content];
+    const embeddings = (await embed(texts)) || [];
+    if (!embeddings[0]) return [];
+
+    const out = [{
       content,
       url,
-      embedding,
+      embedding: embeddings[0],
       chunkIndex: 0,
       pageH1: 'Site-wide info',
       sectionH2: null,
       label: 'Site-wide info',
       sourceUrls: [url],
-    };
+    }];
+    debug('light', `${domain || baseUrl}: 'Site-wide info' chunk built — source: ${hits.length} site-wide block(s), ${content.length} chars, filed at ${url}`);
+
+    if (hours && embeddings[1]) {
+      out.push({ ...hours, embedding: embeddings[1], chunkIndex: 1, pageH1: 'Site-wide info' });
+      debug('light', `${domain || baseUrl}: standalone 'Hours' chunk built — source: an hours table among the site-wide blocks, which keepPara strips from every page, filed at ${url}`);
+    } else if (hours) {
+      debug('light', `${domain || baseUrl}: 'Hours' chunk dropped — source: the embedder returned ${embeddings.length} vector(s) for ${texts.length} text(s)`);
+    } else {
+      debug('normal', `${domain || baseUrl}: no 'Hours' chunk — source: no day/time-range pairing among the ${hits.length} site-wide block(s)`);
+    }
+
+    return out;
   }
 
-  return { known: knownSet, note, report, siteWideChunk, detected };
+  return { known: knownSet, note, report, siteWideChunks, detected };
 }
 
 /**
