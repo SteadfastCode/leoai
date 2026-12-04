@@ -187,19 +187,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
   Check: rag-eval before/after; tests for the fallback path; backend yarn verify + yarn test.
 
 
-- [x] **(LEO-142) Scraper: re-measure, then date-aware chunks that demote past events (needs LEO-137, LEO-138)**
-  From the 2026-11-14 scrape audit. Nothing in the pipeline knows a page's date, so an April Holy
-  Week page outranks the current Sunday schedule on gbclancaster.org, and past events never fade.
-  FIRST, re-evaluate: after the needed items (dead pages retired, URLs canonical), check whether
-  stale pages still rank in rag-eval and in a test-mode 'What are the service times?' on
-  gbclancaster.org. If not, close this with what you found.
-  Otherwise: - Extract a contentDate per page/chunk from JSON-LD Event/Article data, <time
-  datetime>, /YYYY/MM/ URLs and sitemap.xml lastmod. Add 'Page date: ...' to the chunk header when
-  known. - At retrieval, demote event chunks whose date is past, rather than dropping them. - Use
-  sitemap.xml for discovery too, alongside link crawling. - New helper module; scraper.js and rag.js
-  have small-diff caps.
-  Check: tests per date source with fixture HTML; rag-eval before/after; backend yarn verify + yarn
-  test.
 
 - [ ] **(LEO-139) RAG: re-measure, then replace the hard cutoff with top-3 above a floor (needs LEO-135, LEO-136, LEO-137, LEO-138)**
   From the 2026-11-14 scrape audit. Retrieval is a hard cutoff: below ragThreshold (0.75) Leo gets
@@ -1086,6 +1073,19 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-142) Scraper: re-measure, then date-aware chunks that demote past events (needs LEO-137, LEO-138)** (routine 2026-12-04, 0b8b586)
+  From the 2026-11-14 scrape audit. Nothing in the pipeline knows a page's date, so an April Holy
+  Week page outranks the current Sunday schedule on gbclancaster.org, and past events never fade.
+  FIRST, re-evaluate: after the needed items (dead pages retired, URLs canonical), check whether
+  stale pages still rank in rag-eval and in a test-mode 'What are the service times?' on
+  gbclancaster.org. If not, close this with what you found.
+  Otherwise: - Extract a contentDate per page/chunk from JSON-LD Event/Article data, <time
+  datetime>, /YYYY/MM/ URLs and sitemap.xml lastmod. Add 'Page date: ...' to the chunk header when
+  known. - At retrieval, demote event chunks whose date is past, rather than dropping them. - Use
+  sitemap.xml for discovery too, alongside link crawling. - New helper module; scraper.js and rag.js
+  have small-diff caps.
+  Check: tests per date source with fixture HTML; rag-eval before/after; backend yarn verify + yarn
+  test.
 - [x] **(LEO-141) Scraper: re-measure, then strip site-wide boilerplate after the crawl (needs LEO-132, LEO-136, LEO-137, LEO-138)** (routine 2026-11-21, 7ce9ce2)
   From the 2026-11-14 scrape audit. Site chrome survives into most chunks: Squarespace pages go
   through Puppeteer, which keeps nav/footer; cross-page dedup only strips paragraphs of 200 chars or

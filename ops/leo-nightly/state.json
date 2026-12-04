@@ -96,7 +96,7 @@
     "LEO-142": {
       "order": 6,
       "title": "Scraper: re-measure, then date-aware chunks that demote past events (needs LEO-137, LEO-138)",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-142",
