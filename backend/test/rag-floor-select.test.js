@@ -222,3 +222,56 @@ test('the LEO-037 0.63-0.74 cluster comes back; the sub-floor tail still does no
   assert.deepEqual(scores(result), [0.74, 0.72, 0.709]);
   assert.equal(result.relevant.length, FLOOR_TOP_N);
 });
+
+// ── rerank order (LEO-140) ───────────────────────────────────────────────────
+
+test('preserveOrder keeps the caller\'s order instead of re-sorting by score', () => {
+  // What the reranker hands over: the chunk holding the answer first, even
+  // though vector search scored the stale page higher.
+  const reranked = [chunk(0.709, 'https://x/service-times'), chunk(0.74, 'https://x/holy-week')];
+  const result = selectRelevant(reranked, { threshold: 0.75, preserveOrder: true });
+  assert.deepEqual(result.relevant.map((c) => c.url), ['https://x/service-times', 'https://x/holy-week']);
+  // Without it the sort puts the higher vector score back on top.
+  const sorted = selectRelevant(reranked, { threshold: 0.75 });
+  assert.deepEqual(sorted.relevant.map((c) => c.url), ['https://x/holy-week', 'https://x/service-times']);
+});
+
+test('preserveOrder gives the floor slots to the reranker\'s pick, not the top scorers', () => {
+  // Five chunks in the weak band, in rerank order — the reranker's best three
+  // are NOT the three highest vector scores.
+  const reranked = [chunk(0.62), chunk(0.61), chunk(0.74), chunk(0.73), chunk(0.72)];
+  const result = selectRelevant(reranked, { threshold: 0.75, preserveOrder: true });
+  assert.equal(result.relevant.length, FLOOR_TOP_N);
+  assert.deepEqual(scores(result), [0.62, 0.61, 0.74]);
+  assert.equal(result.floorOnly, FLOOR_TOP_N);
+  assert.equal(result.aboveThreshold, 0);
+});
+
+test('preserveOrder does not stop at the first chunk below the floor', () => {
+  // The early exit is only sound for a score-descending list: in rerank order a
+  // weak chunk says nothing about the ones behind it.
+  const reranked = [chunk(0.80), chunk(0.42), chunk(0.78), chunk(0.30), chunk(0.65)];
+  const result = selectRelevant(reranked, { threshold: 0.75, preserveOrder: true });
+  assert.deepEqual(scores(result), [0.80, 0.78, 0.65]);
+  assert.equal(result.aboveThreshold, 2);
+  assert.equal(result.floorOnly, 1);
+});
+
+test('preserveOrder changes WHICH chunks are kept, never the bars', () => {
+  // Nothing below the floor is kept, the cap still holds, and the floor is
+  // still the Atlas-scale constant — reranking must not loosen the gate.
+  const reranked = [chunk(0.59), chunk(0.58), chunk(0.57), chunk(0.56)];
+  const result = selectRelevant(reranked, { threshold: 0.75, preserveOrder: true });
+  assert.equal(result.relevant.length, 0, 'unrelated text stays unrelated in any order');
+  assert.equal(result.floor, RETRIEVAL_FLOOR);
+
+  const many = [0.70, 0.69, 0.68, 0.67, 0.66].map((s) => chunk(s));
+  const capped = selectRelevant(many, { threshold: 0.75, preserveOrder: true });
+  assert.equal(capped.relevant.length, FLOOR_TOP_N, 'the cap is not a property of the order');
+});
+
+test('preserveOrder is off by default, so retrieval without a reranker is unchanged', () => {
+  const unsorted = [chunk(0.65), chunk(0.90), chunk(0.80)];
+  assert.deepEqual(scores(selectRelevant(unsorted, { threshold: 0.75 })), [0.90, 0.80, 0.65]);
+  assert.deepEqual(scores(selectRelevant(unsorted, { threshold: 0.75, preserveOrder: false })), [0.90, 0.80, 0.65]);
+});

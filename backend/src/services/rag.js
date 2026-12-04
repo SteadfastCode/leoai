@@ -7,6 +7,8 @@ const { siblingThresholdFor, keepSibling } = require('./ragScore');
 const { demoteStaleEvents } = require('./contentDate');
 // Phase 1 is no longer a hard cutoff: ragSelect owns the rule (LEO-139).
 const { selectRelevant } = require('./ragSelect');
+// Rerank fixes the ORDER vector search gets wrong; it never gates (LEO-140).
+const { rerankChunks, rerankEnabled, RERANK_CANDIDATES } = require('./ragRerank');
 
 const MAX_CHUNKS = 10;
 const MAX_CONTEXT_CHARS = 6000;
@@ -72,6 +74,8 @@ async function retrieveContext(domain, query, threshold = DEFAULT_THRESHOLD) {
   const siblingThreshold = siblingThresholdFor(threshold);
 
   // ── Phase 1: semantic vector search ──────────────────────────────────────
+  // Pull a wider candidate set only when there is a reranker to narrow it.
+  const wantRerank = rerankEnabled();
   const chunks = await Chunk.aggregate([
     {
       $vectorSearch: {
@@ -79,7 +83,7 @@ async function retrieveContext(domain, query, threshold = DEFAULT_THRESHOLD) {
         path: 'embedding',
         queryVector: queryEmbedding,
         numCandidates: 100,
-        limit: MAX_CHUNKS,
+        limit: wantRerank ? RERANK_CANDIDATES : MAX_CHUNKS,
         filter: { domain },
       },
     },
@@ -88,10 +92,15 @@ async function retrieveContext(domain, query, threshold = DEFAULT_THRESHOLD) {
     },
   ]);
 
+  // Re-score each (query, chunk) pair and reorder; a Voyage failure comes back
+  // as plain vector order, so chat never depends on it (LEO-140).
+  const { chunks: ranked, applied } = await rerankChunks(query, chunks);
+  const shortlist = ranked.slice(0, MAX_CHUNKS);
+
   // Everything at or above the threshold, plus the top few above the floor —
   // a 0.709 chunk that holds the answer is weak context, not no context (LEO-139).
   // Those sub-threshold hits land in the LEO-038 'low' band, so Leo hedges.
-  const { relevant } = selectRelevant(chunks, { threshold });
+  const { relevant } = selectRelevant(shortlist, { threshold, preserveOrder: applied });
   if (relevant.length === 0) return { context: '', ownerReplyContext: '', sources: [], topScore: chunks[0]?.score ?? 0 };
 
   // ── Phase 2: tree siblings ────────────────────────────────────────────────
@@ -132,7 +141,10 @@ async function retrieveContext(domain, query, threshold = DEFAULT_THRESHOLD) {
     ownerReplyContext += chunk.content + '\n\n';
   }
 
-  return { context: context.trim(), ownerReplyContext: ownerReplyContext.trim(), sources, topScore: relevant[0].score };
+  // Max, not relevant[0]: in rerank order position 0 is the best PAIR, and the
+  // band (confidence.js) is calibrated on the Atlas vector scale (LEO-140).
+  const topScore = Math.max(...relevant.map(c => c.score ?? 0));
+  return { context: context.trim(), ownerReplyContext: ownerReplyContext.trim(), sources, topScore };
 }
 
 module.exports = { retrieveContext, packContext };

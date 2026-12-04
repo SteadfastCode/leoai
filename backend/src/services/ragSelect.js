@@ -101,7 +101,12 @@ function retrievalFloorFor(threshold, floor = RETRIEVAL_FLOOR) {
  * @param {Array<{score?: number, url?: string}>} chunks  $vectorSearch output,
  *        any order (sorted here, descending by score, so the "top 3" is the top
  *        3 whatever order the caller hands over)
- * @param {{threshold?: number, floor?: number}} [opts]
+ * @param {{threshold?: number, floor?: number, preserveOrder?: boolean}} [opts]
+ *        `preserveOrder` keeps the caller's order instead of sorting by score,
+ *        for a list a reranker has already ordered (LEO-140). The BARS are
+ *        unchanged — still the entity's threshold and the floor, still on the
+ *        Atlas vector scale — so this only changes WHICH chunks fill the
+ *        FLOOR_TOP_N slots, never how many or how weak they may be.
  * @returns {{
  *   relevant: Array<object>,   kept chunks, descending by score
  *   threshold: number,         the primary bar used
@@ -110,11 +115,12 @@ function retrievalFloorFor(threshold, floor = RETRIEVAL_FLOOR) {
  *   floorOnly: number          how many were added by the floor
  * }}
  */
-function selectRelevant(chunks, { threshold, floor } = {}) {
+function selectRelevant(chunks, { threshold, floor, preserveOrder } = {}) {
   const t = Number.isFinite(threshold) ? threshold : DEFAULT_THRESHOLD;
   const asked = Number.isFinite(floor) ? floor : RETRIEVAL_FLOOR;
   const bar = retrievalFloorFor(t, asked);
-  const ordered = (Array.isArray(chunks) ? chunks.slice() : []).sort((a, b) => asScore(b) - asScore(a));
+  const ordered = Array.isArray(chunks) ? chunks.slice() : [];
+  if (!preserveOrder) ordered.sort((a, b) => asScore(b) - asScore(a));
 
   const relevant = [];
   let aboveThreshold = 0;
@@ -130,6 +136,12 @@ function selectRelevant(chunks, { threshold, floor } = {}) {
       continue;
     }
     if (score < bar) {
+      if (preserveOrder) {
+        // Rerank order is not score order, so a low scorer here says nothing
+        // about the ones behind it — they must still be checked (LEO-140).
+        debug('verbose', `dropped ${chunk?.url || 'an unlabelled chunk'} at ${score.toFixed(4)} — below floor ${bar.toFixed(4)}; the list is in rerank order, so later candidates are still considered`);
+        continue;
+      }
       // Descending order: nothing further down can clear the floor either.
       debug('verbose', `dropped ${chunk?.url || 'an unlabelled chunk'} at ${score.toFixed(4)} — below floor ${bar.toFixed(4)}; so is everything after it`);
       break;
@@ -144,7 +156,7 @@ function selectRelevant(chunks, { threshold, floor } = {}) {
     debug('normal', `kept ${chunk?.url || 'an unlabelled chunk'} at ${score.toFixed(4)} ← source: LEO-139 floor ${bar.toFixed(4)}; it is under the threshold ${t}, so this chunk was dropped entirely before`);
   }
 
-  debug('light', `kept ${relevant.length} of ${ordered.length} ← ${aboveThreshold} at/above threshold ${t}, ${floorOnly} added by floor ${bar.toFixed(4)}${
+  debug('light', `kept ${relevant.length} of ${ordered.length} in ${preserveOrder ? 'RERANK order (LEO-140), so the floor slots went to the reranker\'s pick' : 'vector score order'} ← ${aboveThreshold} at/above threshold ${t}, ${floorOnly} added by floor ${bar.toFixed(4)}${
     capped ? ` (${capped} more above the floor dropped by the cap of ${FLOOR_TOP_N})` : ''
   } — floor source: ${
     bar < asked
