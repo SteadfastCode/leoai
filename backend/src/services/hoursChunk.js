@@ -9,9 +9,18 @@
 // and emits one dedicated hours chunk so the most common visitor question has
 // a chunk whose embedding is actually about hours.
 //
-// Called from chunkText (scraper.js) after paragraph filtering, so upstream
-// seenParaHashes dedup guarantees at most one hours chunk per crawl — footer
-// paragraphs only survive to chunking on the first page they appear on.
+// Two call sites, because the hours of a small-business site live in exactly the
+// two places this pipeline treats differently:
+//
+//   chunkText (scraper.js), after paragraph filtering — hours published on their
+//     own page, or on few enough pages that the LEO-141 strip leaves them alone.
+//     Upstream seenParaHashes dedup guarantees at most one hours chunk per crawl:
+//     footer paragraphs only survive to chunking on the first page they appear on.
+//
+//   siteWideChunks (boilerplate.js), over the detected site-wide blocks — hours
+//     published in a footer repeated across the site. Those ARE site-wide chrome,
+//     so keepPara strips them from every page's paragraph list before chunkText
+//     can pass it here, and no page produces an hours chunk at all (LEO-167).
 
 // Day words: full/abbreviated day names, plus common umbrella terms.
 const DAY_RE = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|weds?|thurs?|fri|sat|sun|daily|weekdays?|weekends?|every\s?day)\b/i;

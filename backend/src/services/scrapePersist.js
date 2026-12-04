@@ -472,19 +472,25 @@ async function persistRescrapeResult({ domain, result, io = null }) {
     }
   }
 
-  // LEO-141 — the site's repeated blocks, kept as ONE 'Site-wide info' chunk at a
+  // LEO-141 — the site's repeated blocks, kept as a 'Site-wide info' chunk at a
   // synthetic url (origin + '/#site-wide') no page crawl ever owns, so the
   // insert-before-delete below can never collide with the home page's chunks.
-  // Replaced only when its text actually changed: a rescrape rebuilds it every
-  // run, and rewriting an identical chunk would churn the corpus for nothing.
-  if (result.siteWideChunk) {
-    const sw = result.siteWideChunk;
-    const existing = await Chunk.findOne({ domain, url: sw.url }, 'content').lean();
-    if (!existing || existing.content !== sw.content) {
-      await replaceChunksForUrl(domain, sw.url, [sw]);
-      debug('light', `${domain}: 'Site-wide info' chunk ${existing ? 'updated' : 'created'} — source: ${sw.content.length} chars of blocks repeated across the crawl`);
+  // LEO-167 files a second chunk — the hours table inside those blocks — at the
+  // same url, so this replaces the whole SET rather than one chunk.
+  // Replaced only when the set's text actually changed: a rescrape rebuilds it
+  // every run, and rewriting identical chunks would churn the corpus for nothing.
+  const siteWideChunks = result.siteWideChunks || [];
+  if (siteWideChunks.length > 0) {
+    const swUrl = siteWideChunks[0].url;
+    const stored = await Chunk.find({ domain, url: swUrl, source: { $nin: PRESERVED_SOURCES } }, 'content').lean();
+    // Compared as a SET: Chunk.find has no ordering guarantee, and the only
+    // question here is whether this crawl's text differs from what is stored.
+    const sorted = (list) => list.map((c) => c.content).sort().join('\n\u0000\n');
+    if (sorted(stored) !== sorted(siteWideChunks)) {
+      await replaceChunksForUrl(domain, swUrl, siteWideChunks);
+      debug('light', `${domain}: site-wide chunk set ${stored.length > 0 ? 'updated' : 'created'} — source: ${siteWideChunks.length} chunk(s) (${siteWideChunks.map((c) => c.label).join(', ')}) built from blocks repeated across the crawl`);
     } else {
-      debug('normal', `${domain}: 'Site-wide info' chunk unchanged — source: identical content already stored at ${sw.url}`);
+      debug('normal', `${domain}: site-wide chunk set unchanged — source: the same ${stored.length} chunk(s) already stored at ${swUrl}`);
     }
   }
 
