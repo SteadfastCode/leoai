@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-168) In rescrapeSite thin-page detection uses estimateContentLen(text), which calls keepPara WITHOUT c…**
+- [x] **(LEO-168) In rescrapeSite thin-page detection uses estimateContentLen(text), which calls keepPara WITHOUT c…**
   Found by the grader of LEO-141 (high, backend/src/services/scraper.js:1092). In rescrapeSite
   thin-page detection uses estimateContentLen(text), which calls keepPara WITHOUT cs and therefore
   does not strip site-wide chrome, while embedPageData filters with keepPara(p, cs). A page whose
