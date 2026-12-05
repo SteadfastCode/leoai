@@ -55,6 +55,28 @@ describe('pass2Summary', () => {
     expect(pass2Stats(stored)).toBe(null)
   })
 
+  // LEO-151 — a tally collected before the backend counted pre-navigation faults
+  // as attempts reports failures with `attempted` still 0, and `attempted <= 0`
+  // used to hide the row entirely. Runs stored that way are still in the
+  // database, so `failed` floors `attempted` here.
+  it('still reports a stored run whose failures were never counted as attempts', () => {
+    const stored = {
+      at: '2026-12-04T03:04:00.000Z',
+      mode: 'rescrape',
+      puppeteer: { attempted: 0, rendered: 0, salvaged: 0, failed: 25, failures: [] },
+    }
+    expect(pass2Line(stored))
+      .toBe('25 pages needed JS rendering — 0 rendered, 25 could not be rendered and fell back to plain HTML')
+    expect(pass2Stats(stored).attempted).toBe(25)
+  })
+
+  it('does not inflate attempted past what the backend reported', () => {
+    // A page that rendered and then failed further down: the floor is `failed`,
+    // not rendered + failed, so this stays one page rather than becoming two.
+    const s = pass2Stats({ puppeteer: { attempted: 1, rendered: 1, salvaged: 0, failed: 1 } })
+    expect(s.attempted).toBe(1)
+  })
+
   it('tolerates junk counts and a missing failures array', () => {
     const s = pass2Stats({ puppeteer: { attempted: '4', rendered: null, failed: 'x' } })
     expect(s).toEqual({ attempted: 4, rendered: 0, salvaged: 0, failed: 0, failures: [] })

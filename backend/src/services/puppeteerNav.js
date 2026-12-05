@@ -128,18 +128,54 @@ const stats = new WeakMap();
 // Per-browser render-slot semaphore, keyed the same way.
 const slots = new WeakMap();
 
+// `counted` is the set of URLs already tallied in `attempted` — see noteAttempt.
+// It is not part of the summary; puppeteerSummary() copies the counts out by name.
+function freshStats() {
+  return { attempted: 0, rendered: 0, salvaged: 0, failed: 0, failures: [], counted: new Set() };
+}
+
 function statsFor(browser) {
-  if (!browser) return { attempted: 0, rendered: 0, salvaged: 0, failed: 0, failures: [] };
-  if (!stats.has(browser)) {
-    stats.set(browser, { attempted: 0, rendered: 0, salvaged: 0, failed: 0, failures: [] });
-  }
+  if (!browser) return freshStats();
+  if (!stats.has(browser)) stats.set(browser, freshStats());
   return stats.get(browser);
+}
+
+// Count one page as having needed Pass 2. Idempotent per URL, because the two
+// places that FINISH an attempt both have to be able to open one:
+//
+//   * navigate(), which is where `rendered` and `salvaged` are counted;
+//   * recordFailure()/noteFallback(), which is where `failed` is counted — and
+//     which the CALLER runs, including for faults that happen before navigate()
+//     is ever reached.
+//
+// Before LEO-151 only navigate() counted the attempt, so a pre-navigation fault
+// — acquirePage()/browser.newPage() rejecting, or setUserAgent() throwing on a
+// wedged Chromium, which is the likeliest shape of a container-level Chromium
+// fault — bumped `failed` with `attempted` still 0. Every reader of this tally
+// gates on attempted > 0 (the per-crawl line in puppeteerSummary below, the
+// stored line in scrapePersist, pass2Stats in the dashboard), so the whole Pass
+// 2 report vanished in exactly the case it exists to show: the silent success
+// LEO-146 was written to kill. Counting the attempt here keeps the invariant
+// `attempted >= rendered` and `attempted >= failed` true whatever order the
+// caller does things in.
+//
+// Returns true when THIS call is what counted the attempt, which tells
+// noteFallback the page never reached navigation.
+function noteAttempt(browser, url) {
+  const s = statsFor(browser);
+  const key = String(url == null ? '' : url);
+  if (s.counted.has(key)) return false;
+  s.counted.add(key);
+  s.attempted++;
+  return true;
 }
 
 function recordFailure(browser, url, reason) {
   const s = statsFor(browser);
+  const beforeNav = noteAttempt(browser, url);
   s.failed++;
   if (s.failures.length < MAX_RECORDED_FAILURES) s.failures.push({ url, reason });
+  return beforeNav;
 }
 
 // Pass 2 summary for one crawl: how many pages needed rendering, how many were
@@ -269,7 +305,7 @@ async function bodyTextLength(page) {
 async function navigate(page, url, opts = {}) {
   const { browser, plainTextLength = 0 } = opts;
   const s = statsFor(browser);
-  s.attempted++;
+  noteAttempt(browser, url);
   const timeout = navTimeoutMs();
   const t0 = Date.now();
 
@@ -313,8 +349,16 @@ async function navigate(page, url, opts = {}) {
 // One clear line per page whose render failed, saying what was used instead.
 function noteFallback(browser, url, err, plainTextLength) {
   const reason = (err && err.message ? err.message : String(err)).split('\n')[0];
-  recordFailure(browser, url, reason);
+  const beforeNav = recordFailure(browser, url, reason);
   console.warn(`[Puppeteer] ${url} — render failed (${reason}); used the plain-HTML result instead (${plainTextLength} chars)`);
+  // navigate() never ran for this page, so this fallback is also what put it in
+  // the attempted count (LEO-151). Its own line, because a pre-navigation fault
+  // indicts the BROWSER — newPage/setUserAgent on a wedged Chromium — not the
+  // per-page navigation timeout the rest of this module is about.
+  if (beforeNav) {
+    debug('light', `${url} — failed before navigation, so this fallback is also what counted the page as `
+      + `attempted (source: recordFailure for a URL navigate() never reached — suspect the browser, not the page)`);
+  }
 }
 
 // Superadmin diagnostic (GET /api/admin/puppeteer-check). Launches a browser,
@@ -383,5 +427,5 @@ module.exports = {
   diagnose,
   LAUNCH_ARGS,
   // test seams
-  _internals: { statsFor, settleForText, bodyTextLength, envInt, sleep },
+  _internals: { statsFor, noteAttempt, settleForText, bodyTextLength, envInt, sleep },
 };
