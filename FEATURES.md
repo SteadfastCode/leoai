@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-166) The near-empty rule partially re-breaks LEO-083 for small thin-page groups.**
+- [x] **(LEO-166) The near-empty rule partially re-breaks LEO-083 for small thin-page groups.**
   Found by the grader of LEO-136 (medium, backend/src/services/crawlFilter.js:261). The near-empty
   rule partially re-breaks LEO-083 for small thin-page groups. In a group chunk the leading header
   block is just '[Source: groupUrl]' and every other [Source:] line is discounted, so a group
