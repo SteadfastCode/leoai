@@ -76,7 +76,7 @@
     "LEO-149": {
       "order": 5,
       "title": "Salvage of a timed-out navigation is gated on a fixed 200-char floor instead of the plain-HTML te…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-149",

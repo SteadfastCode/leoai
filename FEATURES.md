@@ -177,17 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-149) Salvage of a timed-out navigation is gated on a fixed 200-char floor instead of the plain-HTML te…**
-  Found by the grader of LEO-146 (high, backend/src/services/puppeteerNav.js:277). Salvage of a
-  timed-out navigation is gated on a fixed 200-char floor instead of the plain-HTML text it
-  replaces, so a page that times out after painting only a shell (nav + cookie banner, e.g. 250
-  chars) is returned as the page's content and silently overwrites a much richer cheerio
-  extraction — fetchPage returns the Puppeteer result unconditionally (scraper.js:481) and never
-  compares lengths, even though noteFallback already has plainTextLength to hand. The module's own
-  comment states the intent ('a salvaged timeout has to be worth more than the plain-HTML result
-  it would replace'), but the code does not implement it, and the page is counted as
-  'rendered'/'salvaged', so the KB thins while the summary looks healthy — directly against the
-  item's check that chunk count must not drop.
 - [ ] **(LEO-150) LeoRefresh builds its own scrape_complete summary and omits puppeteer, and SUMMARY_KEYS in scrape…**
   Found by the grader of LEO-146 (medium, backend/src/services/leoRefresh.js:234). LeoRefresh
   builds its own scrape_complete summary and omits `puppeteer`, and `SUMMARY_KEYS` in
@@ -919,6 +908,17 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-149) Salvage of a timed-out navigation is gated on a fixed 200-char floor instead of the plain-HTML te…** (routine 2026-12-05, ba593bd)
+  Found by the grader of LEO-146 (high, backend/src/services/puppeteerNav.js:277). Salvage of a
+  timed-out navigation is gated on a fixed 200-char floor instead of the plain-HTML text it
+  replaces, so a page that times out after painting only a shell (nav + cookie banner, e.g. 250
+  chars) is returned as the page's content and silently overwrites a much richer cheerio
+  extraction — fetchPage returns the Puppeteer result unconditionally (scraper.js:481) and never
+  compares lengths, even though noteFallback already has plainTextLength to hand. The module's own
+  comment states the intent ('a salvaged timeout has to be worth more than the plain-HTML result
+  it would replace'), but the code does not implement it, and the page is counted as
+  'rendered'/'salvaged', so the KB thins while the summary looks healthy — directly against the
+  item's check that chunk count must not drop.
 - [x] **(LEO-159) The new sweep-verdict pass treats the synthetic group URL as a swept page, so it writes/blanks sc…** (routine 2026-12-05, 0cafbd7)
   Found by the grader of LEO-116 (medium, backend/src/services/scrapePersist.js:391). The new
   sweep-verdict pass treats the synthetic group URL as a swept page, so it writes/blanks scanRules
