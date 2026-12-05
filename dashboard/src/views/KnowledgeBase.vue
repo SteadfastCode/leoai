@@ -5,6 +5,7 @@ import { getPages, triggerScrape, getKbEntries, addKbEntry, uploadKbFile, delete
 import { isSuperAdmin } from '../lib/auth'
 import { socket } from '../lib/socket'
 import { notLearnedFromSummary } from '../lib/notLearned'
+import { pass2Line, pass2Stats } from '../lib/pass2Summary'
 import { notify } from '../lib/notify'
 
 const props = defineProps(['domain', 'entity'])
@@ -32,6 +33,16 @@ const robotsDisallowed = computed(() => {
   return Array.isArray(urls) ? urls.filter((u) => typeof u === 'string') : []
 })
 const robotsEnforced = computed(() => !!props.entity?.crawlSettings?.honorRobots)
+
+// The run's Pass 2 (Puppeteer) tally — live payload or stored summary alike
+// (LEO-150). The Crawls view has shown this since LEO-146, but only for a crawl
+// a superadmin was watching; an owner whose 03:00 refresh rendered nothing had
+// no way to see it, which is the case the tally exists for.
+const pass2 = computed(() => pass2Stats(scrapeResult.value))
+// Only a FAILED render opens the panel on its own. A healthy Pass 2 is reported
+// when the panel is already open for another reason, so an entity whose crawls
+// are fine does not grow a permanent card saying so.
+const pass2Failed = computed(() => pass2.value?.failed > 0)
 
 // The entity's STORED summary of its most recent crawl (LEO-115). Until this,
 // the panel only ever read the live scrape_complete payload, so an owner who
@@ -626,7 +637,7 @@ function sourceColor(source) {
     </v-card>
 
     <!-- Live scrape feed -->
-    <v-card v-if="scraping || scrapeLog.length || notLearned.length || robotsDisallowed.length" rounded="lg" elevation="0" border class="mb-4">
+    <v-card v-if="scraping || scrapeLog.length || notLearned.length || robotsDisallowed.length || pass2Failed" rounded="lg" elevation="0" border class="mb-4">
       <v-card-title class="text-body-2 font-weight-medium pa-3 pb-0 d-flex align-center gap-2">
         <v-progress-circular v-if="scraping" indeterminate size="14" width="2" color="primary" class="mr-1" />
         <v-icon v-else size="16" color="success">mdi-check-circle</v-icon>
@@ -638,6 +649,20 @@ function sourceColor(source) {
           <span v-if="scrapeAt" class="text-medium-emphasis font-weight-regular">&mdash; {{ scrapeAt }}</span>
         </span>
       </v-card-title>
+
+      <!-- Pass 2 (Puppeteer): how many pages needed JS rendering, and how many
+           fell back to plain HTML (LEO-150). Shown for a stored run as well as a
+           live one, because the refreshes this matters for run at 03:00 UTC. -->
+      <div
+        v-if="pass2"
+        class="text-caption px-3 pt-2"
+        :class="pass2Failed ? 'text-warning' : 'text-medium-emphasis'"
+        :title="pass2.failures.map((f) => `${f.url} — ${f.reason}`).join('\n')"
+      >
+        <v-icon size="14" class="mr-1">{{ pass2Failed ? 'mdi-alert-outline' : 'mdi-language-javascript' }}</v-icon>
+        {{ pass2Line(scrapeResult) }}
+      </div>
+
       <div v-if="scraping || scrapeLog.length" ref="logEl" class="scrape-log pa-3 pt-2">
         <div
           v-for="entry in scrapeLog"

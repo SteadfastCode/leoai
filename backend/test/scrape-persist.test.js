@@ -776,6 +776,77 @@ test('a full scrape of an entity with no prior chunks records its summary too', 
   assert.equal(capped.lastScrape.failedUrls.length, MAX_STORED_URLS);
 });
 
+// ── The run's Pass 2 (Puppeteer) tally, persisted beside it (LEO-150) ──────
+//
+// LEO-146 shipped the tally so a crawl in which every JS-rendered page quietly
+// fell back to plain HTML stops looking identical to a clean one. But it lived
+// only in the live socket payload of a MANUALLY triggered scrape — SUMMARY_KEYS
+// did not carry it and the lastScrape sub-schema had no field for it — so the
+// 03:00 UTC refreshes, the unattended runs that would actually thin a KB with
+// nobody watching the feed, recorded nothing. These tests are red against
+// unmodified main: entity.lastScrape.puppeteer does not exist there.
+
+const PASS2 = {
+  attempted: 25,
+  rendered: 0,
+  salvaged: 0,
+  failed: 25,
+  failures: [{ url: PAGE, reason: 'Navigation timeout of 30000 ms exceeded' }],
+};
+
+test('a rescrape records its Pass 2 tally on the entity', async () => {
+  await seed();
+  await persistRescrapeResult({
+    domain: DOMAIN,
+    result: { ...RESULT, durationMs: 9000, puppeteer: PASS2 },
+  });
+
+  const { lastScrape } = await Entity.findOne({ domain: DOMAIN }).lean();
+  assert.ok(lastScrape.puppeteer, 'the run must record whether Pass 2 worked');
+  assert.equal(lastScrape.puppeteer.attempted, 25);
+  assert.equal(lastScrape.puppeteer.rendered, 0);
+  assert.equal(lastScrape.puppeteer.failed, 25, 'the number the page counts hide');
+  assert.deepEqual(lastScrape.puppeteer.failures, PASS2.failures, 'with the URLs and the reason');
+  // The counts that looked healthy while all 25 renders failed are still stored,
+  // so the stored run reads exactly as the live payload does.
+  assert.equal(lastScrape.pagesChanged, 2);
+});
+
+test('a run in which Pass 2 never fired stores zeros, not the last run\'s tally', async () => {
+  await seed();
+  await persistRescrapeResult({ domain: DOMAIN, result: { ...RESULT, puppeteer: PASS2 } });
+  const first = await Entity.findOne({ domain: DOMAIN }).lean();
+  assert.equal(first.lastScrape.puppeteer.failed, 25);
+
+  // No browser launched this run — every page was server-rendered. Leaving the
+  // previous tally in place would report 25 dead renders that did not happen.
+  await persistRescrapeResult({ domain: DOMAIN, result: noChangeResult() });
+  const second = await Entity.findOne({ domain: DOMAIN }).lean();
+  assert.equal(second.lastScrape.puppeteer.attempted, 0);
+  assert.equal(second.lastScrape.puppeteer.failed, 0);
+  assert.deepEqual(second.lastScrape.puppeteer.failures, []);
+});
+
+test('a junk or absent tally shapes to zeros rather than failing the write', async () => {
+  const { recordLastScrape, shapePuppeteer } = require('../src/services/scrapePersist');
+  await seed();
+
+  // An older or newer collector, or a cached socket payload from one. Numbers
+  // are coerced, negatives and non-numerics floor at 0, and a failures entry
+  // with no URL is dropped — the field must never be the reason a crawl that
+  // stored real chunks fails to record itself.
+  assert.deepEqual(shapePuppeteer(null), { attempted: 0, rendered: 0, salvaged: 0, failed: 0, failures: [] });
+  assert.deepEqual(shapePuppeteer({ attempted: '4', rendered: -2, failed: 'x', failures: 'nope' }),
+    { attempted: 4, rendered: 0, salvaged: 0, failed: 0, failures: [] });
+  assert.deepEqual(shapePuppeteer({ failures: [{ reason: 'no url' }, { url: '  ' }, { url: PAGE }] }).failures,
+    [{ url: PAGE, reason: '' }]);
+
+  await recordLastScrape(DOMAIN, { mode: 'full', puppeteer: { attempted: 3.7, rendered: null } });
+  const { lastScrape } = await Entity.findOne({ domain: DOMAIN }).lean();
+  assert.equal(lastScrape.puppeteer.attempted, 3, 'truncated, because a page count is whole');
+  assert.equal(lastScrape.puppeteer.rendered, 0);
+});
+
 test('an unknown domain is a no-op, not a thrown scrape', async () => {
   const { recordLastScrape } = require('../src/services/scrapePersist');
   assert.equal(await recordLastScrape('no-such-entity.leo-nightly.test', { mode: 'full' }), null);
