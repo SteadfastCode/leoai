@@ -177,17 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-164) rescrapeSite now canonicalises its start URL and every enqueued link, but storedHashMap (and vari…**
-  Found by the grader of LEO-137 (high, backend/src/services/scraper.js:1035). rescrapeSite now
-  canonicalises its start URL and every enqueued link, but storedHashMap (and
-  variantUrlKeys/staleUrlKeys) is still keyed by urlKey() = hostname+pathname, which normalises
-  neither www/bare nor the trailing slash. For every entity whose stored spelling differs from the
-  new canonical origin, every stored hash lookup misses, so the whole site reads as changed and is
-  re-embedded under the new URL while scrapePersist deletes only `url: <canonical>` — the old rows
-  and chunks are left behind. The first automatic LeoRefresh after deploy therefore doubles the
-  page rows and the chunk corpus (duplicate RAG context, inflated counts) and pays a full re-embed
-  for every site; the only cleanup is the manual collapse-url-variants script, which nothing runs
-  automatically.
 - [ ] **(LEO-165) dropNearEmptyChunks is applied to chunkText() output, which includes the synthetic LEO-018 hours…**
   Found by the grader of LEO-136 (high, backend/src/services/scraper.js:848). dropNearEmptyChunks
   is applied to chunkText() output, which includes the synthetic LEO-018 hours chunk appended at
@@ -963,6 +952,17 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-164) rescrapeSite now canonicalises its start URL and every enqueued link, but storedHashMap (and vari…** (routine 2026-12-05, 59c84b7)
+  Found by the grader of LEO-137 (high, backend/src/services/scraper.js:1035). rescrapeSite now
+  canonicalises its start URL and every enqueued link, but storedHashMap (and
+  variantUrlKeys/staleUrlKeys) is still keyed by urlKey() = hostname+pathname, which normalises
+  neither www/bare nor the trailing slash. For every entity whose stored spelling differs from the
+  new canonical origin, every stored hash lookup misses, so the whole site reads as changed and is
+  re-embedded under the new URL while scrapePersist deletes only `url: <canonical>` — the old rows
+  and chunks are left behind. The first automatic LeoRefresh after deploy therefore doubles the
+  page rows and the chunk corpus (duplicate RAG context, inflated counts) and pays a full re-embed
+  for every site; the only cleanup is the manual collapse-url-variants script, which nothing runs
+  automatically.
 - [x] **(LEO-163) The new group/page URL collision guard only skips group URLs that appear in pageHashUpdates, i.e.** (routine 2026-12-05, 6fa1174)
   Found by the grader of LEO-137 (high, backend/src/services/scrapePersist.js:425). The new
   group/page URL collision guard only skips group URLs that appear in pageHashUpdates, i.e. pages

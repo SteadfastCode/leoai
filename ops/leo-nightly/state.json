@@ -76,7 +76,7 @@
     "LEO-164": {
       "order": 5,
       "title": "rescrapeSite now canonicalises its start URL and every enqueued link, but storedHashMap (and vari…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-164",
