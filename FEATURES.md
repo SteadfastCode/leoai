@@ -177,16 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-165) dropNearEmptyChunks is applied to chunkText() output, which includes the synthetic LEO-018 hours…**
-  Found by the grader of LEO-136 (high, backend/src/services/scraper.js:848). dropNearEmptyChunks
-  is applied to chunkText() output, which includes the synthetic LEO-018 hours chunk appended at
-  scraper.js:703-704. A typical terse footer hours chunk — content '[Source: …]\n[H2]
-  Hours\n\nMonday - Saturday: 7 am - 2 pm' — has a chunkBody() of exactly 30 chars (the [Source]
-  and [H2] Hours lines are discounted as the leading header block), under MIN_CHUNK_BODY=40, so it
-  is dropped before embedding. That silently reverts the fix for the documented top Known Issue
-  ('RAG misses what are your hours?') on exactly the dosiedough.com-shaped single-line hours table
-  the module was written for; only sites with two or more paired hours lines keep the chunk. No
-  test covers the hours chunk against the new filter.
 - [ ] **(LEO-166) The near-empty rule partially re-breaks LEO-083 for small thin-page groups.**
   Found by the grader of LEO-136 (medium, backend/src/services/crawlFilter.js:261). The near-empty
   rule partially re-breaks LEO-083 for small thin-page groups. In a group chunk the leading header
@@ -952,6 +942,16 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-165) dropNearEmptyChunks is applied to chunkText() output, which includes the synthetic LEO-018 hours…** (routine 2026-12-05, b5c097e)
+  Found by the grader of LEO-136 (high, backend/src/services/scraper.js:848). dropNearEmptyChunks
+  is applied to chunkText() output, which includes the synthetic LEO-018 hours chunk appended at
+  scraper.js:703-704. A typical terse footer hours chunk — content '[Source: …]\n[H2]
+  Hours\n\nMonday - Saturday: 7 am - 2 pm' — has a chunkBody() of exactly 30 chars (the [Source]
+  and [H2] Hours lines are discounted as the leading header block), under MIN_CHUNK_BODY=40, so it
+  is dropped before embedding. That silently reverts the fix for the documented top Known Issue
+  ('RAG misses what are your hours?') on exactly the dosiedough.com-shaped single-line hours table
+  the module was written for; only sites with two or more paired hours lines keep the chunk. No
+  test covers the hours chunk against the new filter.
 - [x] **(LEO-164) rescrapeSite now canonicalises its start URL and every enqueued link, but storedHashMap (and vari…** (routine 2026-12-05, 59c84b7)
   Found by the grader of LEO-137 (high, backend/src/services/scraper.js:1035). rescrapeSite now
   canonicalises its start URL and every enqueued link, but storedHashMap (and

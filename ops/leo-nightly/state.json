@@ -76,7 +76,7 @@
     "LEO-165": {
       "order": 5,
       "title": "dropNearEmptyChunks is applied to chunkText() output, which includes the synthetic LEO-018 hours…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-165",
