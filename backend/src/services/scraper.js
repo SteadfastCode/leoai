@@ -257,7 +257,9 @@ function buildDomSummary($, maxDepth = 3) {
 
 // knownHasVariants — true when ScrapedPage.hasVariants was set on a previous crawl,
 // meaning we skip trigger detection and always run the sweep.
-async function fetchPageWithPuppeteer(url, browser, cs = {}, knownHasVariants = false, pass1Filters = {}) {
+// plainTextLength — chars Pass 1 already extracted for this URL, so a salvaged
+// nav timeout is only used when it beats what it would replace (LEO-149).
+async function fetchPageWithPuppeteer(url, browser, cs = {}, knownHasVariants = false, pass1Filters = {}, plainTextLength = 0) {
   const page = await acquirePage(browser);
   try {
     // Say who we are (LEO-071) — this used to claim to be desktop Chrome
@@ -265,7 +267,7 @@ async function fetchPageWithPuppeteer(url, browser, cs = {}, knownHasVariants = 
 
     // Navigation, settle wait and container-safe Chromium args all live in
     // puppeteerNav (LEO-146) — it salvages a timed-out page that did render.
-    await navigate(page, url, { browser });
+    await navigate(page, url, { browser, plainTextLength });
 
     // Deterministic consent banners (LEO-132) plus the Pass 1 structural filters
     // (Haiku-identified boilerplate) — one removal pass, in browser context.
@@ -478,7 +480,7 @@ async function fetchPage(url, browser, cs = {}, knownHasVariants = false, pass1F
     const reason = jsFramework ? 'JS framework detected' : 'no H1 found (possible JS shell)';
     console.log(`${reason} on ${url} — retrying with Puppeteer`);
     try {
-      const puppeteerResult = await fetchPageWithPuppeteer(url, browser, cs, knownHasVariants, pass1Filters);
+      const puppeteerResult = await fetchPageWithPuppeteer(url, browser, cs, knownHasVariants, pass1Filters, text.length);
       return { ...puppeteerResult, usedPuppeteer: true };
     } catch (err) {
       noteFallback(browser, url, err, text.length);
