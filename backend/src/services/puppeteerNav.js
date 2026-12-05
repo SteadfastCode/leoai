@@ -36,7 +36,8 @@
 //   * A timeout is not proof that nothing rendered. The old code threw the
 //     whole page away on timeout and silently fell back to plain HTML. If the
 //     DOM has usable text when the clock runs out we now USE it (salvage) and
-//     say so.
+//     say so — but only when it beats the plain HTML it would replace, which is
+//     the caller's job to tell us (opts.plainTextLength; see SALVAGE_MIN_CHARS).
 //   * The shared browser getting wedged under 5 concurrent renderers. Pass 2
 //     page concurrency is capped (PUPPETEER_MAX_CONCURRENCY, default 3) so a
 //     constrained container is never asked for five renderers at once. Pass 1
@@ -92,7 +93,17 @@ const SETTLE_MIN_CHARS = 100;
 const SETTLE_POLL_MS = 200;
 const SETTLE_STABLE_POLLS = 2;
 // A salvaged timeout has to be worth more than the plain-HTML result it would
-// replace; below this the page really did not render and we say it failed.
+// replace. That is TWO bars, and a salvage has to clear both (LEO-149):
+//
+//   * this absolute floor — below it the page painted nothing worth reading;
+//   * opts.plainTextLength — the caller's plain-HTML extraction of the same URL,
+//     which is what the salvaged render would overwrite.
+//
+// The floor alone used to be the whole test, which did not implement the
+// sentence above: a page that timed out having painted only a nav bar and a
+// cookie banner (say 250 chars) cleared 200, came back as the page's content,
+// and silently replaced a 3 000-char cheerio extraction — the KB thinned while
+// the summary counted the page as rendered and salvaged.
 const SALVAGE_MIN_CHARS = 200;
 const MAX_RECORDED_FAILURES = 20;
 
@@ -248,8 +259,15 @@ async function bodyTextLength(page) {
 // Navigate `page` to `url` for Pass 2. Resolves when the page is ready to be
 // read, including the salvage case; throws only when nothing usable rendered,
 // which the caller turns into its plain-HTML fallback.
+//
+// opts.plainTextLength — how many characters the caller's plain-HTML (cheerio)
+// extraction of this same URL produced, i.e. the result a salvage would replace.
+// Pass it whenever you have it. Left at 0 a salvage is judged on the absolute
+// floor alone, which is exactly how a shell page used to overwrite a good
+// extraction; it stays the default only so a caller without a Pass 1 result
+// (the diagnostic, tests) behaves as before.
 async function navigate(page, url, opts = {}) {
-  const { browser } = opts;
+  const { browser, plainTextLength = 0 } = opts;
   const s = statsFor(browser);
   s.attempted++;
   const timeout = navTimeoutMs();
@@ -274,14 +292,22 @@ async function navigate(page, url, opts = {}) {
     return { ms, chars, salvaged: false };
   }
 
-  if (chars >= SALVAGE_MIN_CHARS) {
+  if (chars >= SALVAGE_MIN_CHARS && chars > plainTextLength) {
     s.rendered++;
     s.salvaged++;
-    debug('light', `${url} — navigation timed out after ${ms}ms but the DOM rendered ${chars} chars, using it (source: post-timeout document.body check, not the goto result)`);
+    debug('light', `${url} — navigation timed out after ${ms}ms but the DOM rendered ${chars} chars `
+      + `vs ${plainTextLength} from plain HTML, using the render (source: post-timeout `
+      + `document.body check weighed against the caller's plainTextLength, not the goto result)`);
     return { ms, chars, salvaged: true };
   }
 
-  throw new Error(`${timedOut} — ${chars} chars rendered after ${ms}ms, nothing to salvage`);
+  // Two different verdicts, so say which one it was: nothing rendered at all, or
+  // something rendered that is not worth what it would replace.
+  const verdict = chars < SALVAGE_MIN_CHARS
+    ? `${chars} chars rendered after ${ms}ms, nothing to salvage`
+    : `salvage rejected: ${chars} chars rendered after ${ms}ms, no more than the `
+      + `${plainTextLength}-char plain-HTML result it would replace`;
+  throw new Error(`${timedOut} — ${verdict}`);
 }
 
 // One clear line per page whose render failed, saying what was used instead.

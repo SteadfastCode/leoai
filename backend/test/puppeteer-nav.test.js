@@ -216,3 +216,91 @@ test('a crawl whose Pass 2 fails still succeeds and reports it in the result', a
     await new Promise(r => server.close(r));
   }
 });
+
+// ---------------------------------------------------------------------------
+// LEO-149 — a salvage must beat the plain HTML it replaces, not just the floor.
+//
+// The bug these guard: the salvage gate was `chars >= SALVAGE_MIN_CHARS` and
+// nothing else, so a page that timed out having painted a nav bar and a cookie
+// banner (250 chars) was returned as that page's content and overwrote a rich
+// cheerio extraction, while the summary counted it rendered AND salvaged.
+// ---------------------------------------------------------------------------
+
+test('a salvage thinner than the plain HTML it would replace is refused', async () => {
+  const browser = fakeBrowser();
+  const page = fakePage({ bodyText: 'shell'.repeat(50), gotoError: TIMEOUT_MSG }); // 250 chars
+  await assert.rejects(
+    () => navigate(page, 'https://example.com/shell', { browser, plainTextLength: 3000 }),
+    /salvage rejected: 250 chars .* no more than the 3000-char plain-HTML result/s,
+  );
+  // And the summary says fallback, not success — the dishonest tally is the
+  // other half of this bug.
+  const s = puppeteerSummary(browser);
+  assert.deepEqual([s.attempted, s.rendered, s.salvaged, s.failed], [1, 0, 0, 0]);
+  noteFallback(browser, 'https://example.com/shell', new Error('salvage rejected'), 3000);
+  assert.equal(puppeteerSummary(browser).failed, 1);
+});
+
+test('a salvage richer than the plain HTML is still used', async () => {
+  const browser = fakeBrowser();
+  const page = fakePage({ bodyText: 'r'.repeat(3000), gotoError: TIMEOUT_MSG });
+  const out = await navigate(page, 'https://example.com/rich', { browser, plainTextLength: 250 });
+  assert.equal(out.salvaged, true);
+  assert.equal(out.chars, 3000);
+  const s = puppeteerSummary(browser);
+  assert.deepEqual([s.attempted, s.rendered, s.salvaged, s.failed], [1, 1, 1, 0]);
+});
+
+test('a salvage that merely ties the plain HTML loses — the undegraded path wins', async () => {
+  const browser = fakeBrowser();
+  const page = fakePage({ bodyText: 't'.repeat(900), gotoError: TIMEOUT_MSG });
+  await assert.rejects(
+    () => navigate(page, 'https://example.com/tie', { browser, plainTextLength: 900 }),
+    /salvage rejected/,
+  );
+  assert.equal(puppeteerSummary(browser).rendered, 0);
+});
+
+test('without a plainTextLength the absolute floor still decides', async () => {
+  const browser = fakeBrowser();
+  const page = fakePage({ bodyText: 'f'.repeat(600), gotoError: TIMEOUT_MSG });
+  const out = await navigate(page, 'https://example.com/nolen', { browser });
+  assert.equal(out.salvaged, true);
+});
+
+test('a crawl whose Pass 2 salvage is thin keeps the plain-HTML chunks', async () => {
+  const filler = 'Sunday service at 9am. ' + 'Plain HTML content that cheerio reads fine — '.repeat(30) + 'End.';
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    // No <h1>, so Pass 2 fires; the body is ~1.4 kB of real content.
+    res.end(`<html><body><p>${filler} ${req.url}</p><a href="/two">two</a></body></html>`);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}/`;
+
+  // Every render times out having painted only chrome — over the 200-char floor,
+  // far under what Pass 1 already had.
+  const SHELL = 'We use cookies. Accept. Home About Contact. '.repeat(6); // 264 chars
+  launchImpl = async () => ({
+    async version() { return 'HeadlessChrome/stub'; },
+    async newPage() { return fakePage({ bodyText: SHELL, gotoError: TIMEOUT_MSG }); },
+    async close() {},
+  });
+  delete require.cache[require.resolve('../src/services/scraper')];
+  const { scrapeSite } = require('../src/services/scraper');
+
+  try {
+    const result = await scrapeSite(baseUrl, { domain: 'thin-salvage.test' });
+    assert.equal(result.puppeteer.rendered, 0, 'a 264-char shell is not a render');
+    assert.equal(result.puppeteer.salvaged, 0);
+    assert.equal(result.puppeteer.failed, result.puppeteer.attempted);
+    // The gate is what refused it — not an incidental error further down.
+    assert.match(result.puppeteer.failures[0].reason, /salvage rejected/);
+    assert.ok(result.chunks.length >= 1, 'plain-HTML chunks survived');
+    const all = result.chunks.map(c => c.content).join('\n');
+    assert.match(all, /Sunday service at 9am/);
+    assert.doesNotMatch(all, /We use cookies/);
+  } finally {
+    await new Promise(r => server.close(r));
+  }
+});
