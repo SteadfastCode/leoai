@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-160) The new comment claims "Cases A, B and C still exercise the absorption path", but C is false: C's…**
+- [x] **(LEO-160) The new comment claims "Cases A, B and C still exercise the absorption path", but C is false: C's…**
   Found by the grader of LEO-147 (medium, backend/test/chunk-trailing-merge.test.js:136). The new
   comment claims "Cases A, B and C still exercise the absorption path", but C is false: C's
   fixture (SEC_A+H2_A ≈ 1190 + SEC_B section 206 ≈ 1400 chars) now fits under CHUNK_MAX, so
