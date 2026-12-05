@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-153) The run-join gate only requires ONE line in a short-line run to carry a schedule signal, and WEEK…**
+- [x] **(LEO-153) The run-join gate only requires ONE line in a short-line run to carry a schedule signal, and WEEK…**
   Found by the grader of LEO-143 (medium, backend/src/services/scheduleLines.js:167). The run-join
   gate only requires ONE line in a short-line run to carry a schedule signal, and
   WEEKDAY_RE/MONTH_RE match ordinary nav wording ('Sunday Services', 'May'). In the Puppeteer path
