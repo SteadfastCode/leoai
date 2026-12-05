@@ -76,7 +76,7 @@
     "LEO-150": {
       "order": 5,
       "title": "LeoRefresh builds its own scrape_complete summary and omits puppeteer, and SUMMARY_KEYS in scrape…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-150",

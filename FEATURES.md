@@ -177,13 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-150) LeoRefresh builds its own scrape_complete summary and omits puppeteer, and SUMMARY_KEYS in scrape…**
-  Found by the grader of LEO-146 (medium, backend/src/services/leoRefresh.js:234). LeoRefresh
-  builds its own scrape_complete summary and omits `puppeteer`, and `SUMMARY_KEYS` in
-  scrapePersist.js:160 / the lastScrape sub-schema don't carry it either, so the Pass 2 tally
-  exists only in the live socket payload of a manually triggered scrape. The 03:00 UTC
-  weekly/nightly refreshes — the exact runs the item says would 'quietly thin those KBs' — still
-  show no Pass 2 line in the Crawls view and persist no record of it.
 - [ ] **(LEO-151) attempted is incremented inside navigate(), but failures are recorded by the caller's noteFallbac…**
   Found by the grader of LEO-146 (medium, backend/src/services/puppeteerNav.js:254). `attempted`
   is incremented inside navigate(), but failures are recorded by the caller's noteFallback, so any
@@ -908,6 +901,13 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-150) LeoRefresh builds its own scrape_complete summary and omits puppeteer, and SUMMARY_KEYS in scrape…** (routine 2026-12-05, 35e99e5)
+  Found by the grader of LEO-146 (medium, backend/src/services/leoRefresh.js:234). LeoRefresh
+  builds its own scrape_complete summary and omits `puppeteer`, and `SUMMARY_KEYS` in
+  scrapePersist.js:160 / the lastScrape sub-schema don't carry it either, so the Pass 2 tally
+  exists only in the live socket payload of a manually triggered scrape. The 03:00 UTC
+  weekly/nightly refreshes — the exact runs the item says would 'quietly thin those KBs' — still
+  show no Pass 2 line in the Crawls view and persist no record of it.
 - [x] **(LEO-149) Salvage of a timed-out navigation is gated on a fixed 200-char floor instead of the plain-HTML te…** (routine 2026-12-05, ba593bd)
   Found by the grader of LEO-146 (high, backend/src/services/puppeteerNav.js:277). Salvage of a
   timed-out navigation is gated on a fixed 200-char floor instead of the plain-HTML text it
