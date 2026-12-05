@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-152) The document gate (.pdf pathname or a Google host) is applied only to the link URL, but httpGet f…**
+- [x] **(LEO-152) The document gate (.pdf pathname or a Google host) is applied only to the link URL, but httpGet f…**
   Found by the grader of LEO-144 (medium, backend/src/services/linkedDocs.js:273). The document
   gate (`.pdf` pathname or a Google host) is applied only to the link URL, but httpGet follows up
   to 5 redirects with no re-validation of the final target: a crawled page's off-domain link to
