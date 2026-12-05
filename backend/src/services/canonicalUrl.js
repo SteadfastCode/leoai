@@ -100,6 +100,40 @@ function inSite(host, baseHost) {
 }
 
 /**
+ * The one key under which a page is looked up, whatever spelling it was stored
+ * or linked under: apex host + path with no trailing slash.
+ *
+ * Three copies of "hostname + pathname" used to live in scraper.js (urlKey),
+ * pageRetire.js (pageKey) and linkedDocs.js (docKey), each with a comment saying
+ * it mirrored the others. None of them normalised the two axes canonicalUrl()
+ * does — the www/bare pair and the trailing slash — and LEO-137 made that gap
+ * load-bearing (LEO-164): rescrapeSite now canonicalises its start URL and every
+ * enqueued link, so the crawl reads `https://www.x.com/a` while the row written
+ * before LEO-137 is still spelled `https://x.com/a/`. Keyed on hostname+pathname
+ * those are two different pages, so EVERY stored-hash lookup missed, the whole
+ * site read as changed, and it was re-embedded under the new spelling while the
+ * old rows and chunks stayed behind.
+ *
+ * Dropping the trailing slash matches canonicalUrl() rule 5; dropping a leading
+ * 'www.' matches rule 2's sameSite test. Query parameters are still ignored here
+ * — that is the ORIGINAL purpose of this key (Square's category_id, cp, si …)
+ * and is deliberately wider than canonicalUrl(), which keeps them.
+ *
+ * @param {string} urlStr any URL. Unparseable comes back as a string, never
+ *   undefined: a key of `undefined` would collide every unparseable URL into one.
+ */
+function urlKey(urlStr) {
+  let u;
+  try {
+    u = new URL(urlStr);
+  } catch {
+    return String(urlStr ?? '');
+  }
+  const path = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, '') : u.pathname;
+  return apexHost(u.hostname) + path;
+}
+
+/**
  * The one canonical spelling of a URL.
  *
  * @param {string|null} urlStr absolute URL. null/'' passes straight through so
@@ -213,6 +247,7 @@ async function resolveCanonicalOrigin(baseUrl, deps = {}) {
 
 module.exports = {
   canonicalUrl,
+  urlKey,
   resolveCanonicalOrigin,
   apexHost,
   sameSite,

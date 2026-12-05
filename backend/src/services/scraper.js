@@ -15,7 +15,7 @@ const { noteDocLinks, embedLinkedDocs } = require('./linkedDocs');
 const { stripConsentNodes, stripConsentInPage, isConsentParagraph } = require('./consentStrip');
 const { crawlableUrl, dropNearEmptyChunks } = require('./crawlFilter');
 const { createChromeTracker, isBoilerplate, cachedStructure } = require('./boilerplate'); // LEO-141
-const { canonicalUrl, resolveCanonicalOrigin, inSite } = require('./canonicalUrl');
+const { canonicalUrl, resolveCanonicalOrigin, inSite, urlKey } = require('./canonicalUrl');
 const { orderPages, makeLinkQueue } = require('./scrapeOrder'); // LEO-138 — deterministic order
 const { withTitleHeading, mergeTargetFor, sectionLen } = require('./chunkShape'); // LEO-147
 const { createDateTracker } = require('./contentDate'); // LEO-142 — page dates + sitemap discovery
@@ -29,18 +29,6 @@ const THIN_PAGE_THRESHOLD    = 300; // chars — below this, page is held for mu
 const MAX_HEADING_OCCURRENCES = 5;  // heading text seen more than this is boilerplate
 const BOILERPLATE_MAX = 200;        // paragraphs shorter than this are deduped across pages
 const TINY_BUF_THRESHOLD     = 200; // merge buffer below this is never flushed alone — absorbs into next section
-
-// Use hostname + pathname as the canonical key — strips query params that are
-// navigation context (category_id, cp, si, etc.) so the same product isn't
-// fetched multiple times just because it appears under different category URLs
-function urlKey(urlStr) {
-  try {
-    const u = new URL(urlStr);
-    return u.hostname + u.pathname;
-  } catch {
-    return urlStr;
-  }
-}
 
 // URL patterns that indicate high-change pages
 const HIGH_PRIORITY_PATTERNS = [
@@ -1215,6 +1203,7 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
     thinGroupChunks,
     siteWideChunks,
     siteChrome: chrome.report(), pass1Filters,
+    canonOrigin, // LEO-164 — the spelling every URL above was written in, for scrapePersist
     skippedUrls,
     failedUrls,
     robotsDisallowed,
