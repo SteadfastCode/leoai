@@ -205,6 +205,32 @@ test('dropNearEmptyChunks keeps order and leaves the kept chunks untouched', () 
   assert.deepEqual(out, [keep1, keep2]);
 });
 
+test('minBodyExempt keeps a short chunk a builder meant to be short (LEO-165)', () => {
+  // hoursChunk.js is the builder that sets it: a chunk of its own is the point,
+  // and '[H2] Hours' plus one day/time line measures under the floor. The flag
+  // travels on the chunk, not in its text, so isNearEmptyChunk still says yes.
+  const hours = {
+    content: '[Source: https://dosiedough.test/]\n[H2] Hours\n\nMonday - Saturday: 7 am - 2 pm',
+    url: 'https://dosiedough.test/',
+    label: 'Hours',
+    minBodyExempt: true,
+  };
+  assert.ok(chunkBody(hours.content).length < MIN_CHUNK_BODY, 'the fixture is genuinely under the floor');
+  assert.equal(isNearEmptyChunk(hours.content), true);
+  assert.deepEqual(dropNearEmptyChunks([hours]), [hours]);
+  // Without the flag the same text is dropped — that is the regression.
+  assert.deepEqual(dropNearEmptyChunks([{ ...hours, minBodyExempt: false }]), []);
+});
+
+test('minBodyExempt does not rescue a chunk with no body at all', () => {
+  // 'Short on purpose' is not 'empty on purpose'. The flag lowers the floor to
+  // one character; it cannot buy an embedding for a header and a URL, which is
+  // the group-chunk shape LEO-136 was about.
+  for (const content of ['[Source: https://dosiedough.test/]\n[H2] Hours\n\n', EMPTY_GROUP_CHUNK, '', null]) {
+    assert.deepEqual(dropNearEmptyChunks([{ content, url: 'x', minBodyExempt: true }]), []);
+  }
+});
+
 test('dropNearEmptyChunks tolerates junk input', () => {
   assert.deepEqual(dropNearEmptyChunks(null), []);
   assert.deepEqual(dropNearEmptyChunks([{ url: 'x' }]), []);
