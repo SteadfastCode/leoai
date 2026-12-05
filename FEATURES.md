@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-163) The new group/page URL collision guard only skips group URLs that appear in pageHashUpdates, i.e.**
+- [x] **(LEO-163) The new group/page URL collision guard only skips group URLs that appear in pageHashUpdates, i.e.**
   Found by the grader of LEO-137 (high, backend/src/services/scrapePersist.js:425). The new
   group/page URL collision guard only skips group URLs that appear in pageHashUpdates, i.e. pages
   that changed (or were embed-skipped) this run. A thin group URL now equals the canonical URL of
