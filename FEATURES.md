@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-151) attempted is incremented inside navigate(), but failures are recorded by the caller's noteFallbac…**
+- [x] **(LEO-151) attempted is incremented inside navigate(), but failures are recorded by the caller's noteFallbac…**
   Found by the grader of LEO-146 (medium, backend/src/services/puppeteerNav.js:254). `attempted`
   is incremented inside navigate(), but failures are recorded by the caller's noteFallback, so any
   Pass 2 failure that happens before navigate — acquirePage/browser.newPage() rejecting or
