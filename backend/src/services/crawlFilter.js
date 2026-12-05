@@ -23,10 +23,13 @@
 //      leading header block and every [Source: …] line are discounted is
 //      dropped before embedding. See chunkBody() for exactly what counts.
 //      A chunk whose builder set `minBodyExempt` is held to a body of one
-//      character rather than MIN_CHUNK_BODY: hoursChunk.js (LEO-018) exists to
-//      isolate text that is terse by nature, and its content for a one-line
-//      footer table is 30 chars of body, so the floor silently deleted it
-//      (LEO-165). Being empty still drops it — see dropNearEmptyChunks.
+//      character rather than MIN_CHUNK_BODY. Two builders set it, both because
+//      the text they isolate is terse BY DESIGN: hoursChunk.js (LEO-018), whose
+//      content for a one-line footer table is 30 chars of body, so the floor
+//      silently deleted it (LEO-165); and buildGroupChunks, whose whole purpose
+//      is pages too thin to stand alone — a group of one staff card measures 25
+//      chars (LEO-166). Being empty still drops either — see
+//      dropNearEmptyChunks.
 //
 // Deliberately NOT here: /product/ and /product-category/ stay crawlable. The
 // item is explicit that whether a shop's catalogue belongs in the KB at all is
@@ -223,7 +226,10 @@ const SOURCE_LINE_RE = /^\s*\[Source:[^\]]*\]\s*$/;
  *     chunk of that page. The run stops at the first line that is not one of
  *     them, which in a multi-URL group chunk is the blank line after
  *     [Source: groupUrl] — so each card's own [H1] still counts as content and
- *     a staff group whose cards are nothing but names survives (LEO-083).
+ *     a staff group whose cards are nothing but names survives (LEO-083). That
+ *     only makes the text MEASURABLE; a small group still measures under the
+ *     floor, which is a separate problem with its own fix (LEO-166) — see
+ *     minBodyExempt in dropNearEmptyChunks.
  *   - every remaining [Source: …] line, wherever it is. A URL is provenance in
  *     any position, and a group chunk packing cards that rendered no text at
  *     all is otherwise 110 chars of URL and nothing else.
@@ -257,11 +263,22 @@ function isNearEmptyChunk(content) {
  * indexes by it, and the order of what remains is unchanged.
  *
  * `minBodyExempt` on a chunk means a builder put that text in a chunk of its
- * own BECAUSE it is short — hoursChunk.js is the one that does, and this list
- * is where the synthetic chunk chunkText appends meets the floor (LEO-165).
+ * own BECAUSE it is short, and this list is where it meets the floor. Two
+ * builders set it:
+ *   - hoursChunk.js, for the synthetic chunk chunkText appends (LEO-165).
+ *   - buildGroupChunks, for the multi-URL chunk thin pages are packed into
+ *     (LEO-166). A group of one card is that card's [H1] plus its body, which
+ *     for '[H1] Bob Lee' / 'bob@gbc.org' is 25 chars, so the floor dropped the
+ *     staff member that grouping exists to keep (LEO-083) — and on rescrape it
+ *     cost more than the chunk: the member page's stored hash is updated either
+ *     way, so the next crawl sees nothing changed and never rebuilds the group.
+ *     Two short names ('[H1] Al Ng [H1] Bo Vo', 21 chars) measure short too, so
+ *     this was never only about single-card groups.
  * The exemption is from MIN_CHUNK_BODY only, never from the empty case: a flag
  * must not be able to buy an embedding for a chunk with no body at all, which
  * is the '95 Add to cart' / two-URLs-and-nothing-else shape LEO-136 was about.
+ * A group of cards that rendered no text is exactly that shape, so a group chunk
+ * carrying the flag is still dropped when every card came back empty.
  *
  * @param {Array<{content: string, url?: string, minBodyExempt?: boolean}>} chunks
  * @returns {Array} the chunks worth keeping
@@ -272,7 +289,11 @@ function dropNearEmptyChunks(chunks) {
     const body = chunkBody(chunk && chunk.content);
     if (body.length >= MIN_CHUNK_BODY) return true;
     if (chunk && chunk.minBodyExempt && body.length > 0) {
-      debug('light', `kept short chunk ${chunk.url} — source: minBodyExempt set by its builder (label ${JSON.stringify(chunk.label ?? null)}), body ${body.length} chars (< ${MIN_CHUNK_BODY})`);
+      // Which builder set the flag matters when reading a crawl back: name the
+      // member pages a group chunk covers, so a 25-char staff group reads
+      // differently from a 30-char hours table at the same tier.
+      const cards = Array.isArray(chunk.sourceUrls) ? chunk.sourceUrls.filter((u) => u !== chunk.url).length : 0;
+      debug('light', `kept short chunk ${chunk.url} — source: minBodyExempt set by its builder (label ${JSON.stringify(chunk.label ?? null)}${cards > 0 ? `, group of ${cards} card(s)` : ''}), body ${body.length} chars (< ${MIN_CHUNK_BODY})`);
       return true;
     }
     debug('light', `dropped near-empty chunk ${chunk && chunk.url} — source: body ${body.length} chars (< ${MIN_CHUNK_BODY})${chunk && chunk.minBodyExempt ? ', minBodyExempt but no body at all' : ''}`);

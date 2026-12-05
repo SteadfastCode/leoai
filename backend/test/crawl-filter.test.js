@@ -179,6 +179,27 @@ test("a staff group chunk whose cards are only names and emails is kept (LEO-083
   assert.match(chunkBody(staff), /Mark Webb/);
 });
 
+test("a ONE-card staff group measures short — the flag is what keeps it (LEO-166)", () => {
+  // The two-card fixture above clears the floor at 42 chars, which is what hid
+  // this: the same group with one card, or with two short names, does not. The
+  // text measures short either way — buildGroupChunks sets minBodyExempt on
+  // every group chunk for exactly this shape (test/thin-group-floor.test.js).
+  const oneCard = [
+    '[Source: https://gbclancaster.org/staff/]',
+    '',
+    '[Source: https://gbclancaster.org/staff/bob-lee/]',
+    '[H1] Bob Lee',
+    '',
+    'bob@gbc.org',
+  ].join('\n');
+  assert.equal(chunkBody(oneCard), '[H1] Bob Lee bob@gbc.org');
+  assert.equal(chunkBody(oneCard).length, 24);
+  assert.equal(isNearEmptyChunk(oneCard), true, 'the text alone is under the floor');
+
+  const chunk = { content: oneCard, url: 'https://gbclancaster.org/staff/', label: 'Bob Lee', sourceUrls: ['https://gbclancaster.org/staff/bob-lee/'], minBodyExempt: true };
+  assert.deepEqual(dropNearEmptyChunks([chunk]), [chunk], 'the staff member survives to embedding');
+});
+
 test('a normal chunk with a real paragraph is kept', () => {
   const chunk = [
     '[Source: https://gbclancaster.org/what-we-believe/]',
