@@ -177,16 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-160) The new comment claims "Cases A, B and C still exercise the absorption path", but C is false: C's…**
-  Found by the grader of LEO-147 (medium, backend/test/chunk-trailing-merge.test.js:136). The new
-  comment claims "Cases A, B and C still exercise the absorption path", but C is false: C's
-  fixture (SEC_A+H2_A ≈ 1190 + SEC_B section 206 ≈ 1400 chars) now fits under CHUNK_MAX, so
-  mergeTargetFor returns Infinity and C produces a single chunk via the normal push — exactly what
-  the rewritten D asserts for the same text. C therefore no longer reaches flushMergeBuf(true)'s
-  absorption branch (it passes for a new reason, so its title no longer describes what it tests),
-  and with E/F also reshaped, nothing in the suite now covers appendToLast carrying an absorbed
-  section's anchor into extraAnchors — the LEO-102 regression guard the file exists for. A/B only
-  cover the splitOversizedSection absorption, which passes no anchors.
 - [ ] **(LEO-161) Linked documents (LEO-144) are retired as dead pages.**
   Found by the grader of LEO-138 (high, backend/src/services/pageRetire.js:113). Linked documents
   (LEO-144) are retired as dead pages. A stored document URL appears in NO result list when it is
@@ -1002,6 +992,16 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-160) The new comment claims "Cases A, B and C still exercise the absorption path", but C is false: C's…** (routine 2026-12-04, f5ab6a6)
+  Found by the grader of LEO-147 (medium, backend/test/chunk-trailing-merge.test.js:136). The new
+  comment claims "Cases A, B and C still exercise the absorption path", but C is false: C's
+  fixture (SEC_A+H2_A ≈ 1190 + SEC_B section 206 ≈ 1400 chars) now fits under CHUNK_MAX, so
+  mergeTargetFor returns Infinity and C produces a single chunk via the normal push — exactly what
+  the rewritten D asserts for the same text. C therefore no longer reaches flushMergeBuf(true)'s
+  absorption branch (it passes for a new reason, so its title no longer describes what it tests),
+  and with E/F also reshaped, nothing in the suite now covers appendToLast carrying an absorbed
+  section's anchor into extraAnchors — the LEO-102 regression guard the file exists for. A/B only
+  cover the splitOversizedSection absorption, which passes no anchors.
 - [x] **(LEO-170) Every detected fingerprint is stripped from every page, but the preserved copy is capped: buildSi…** (routine 2026-12-04, 7e6e14f)
   Found by the grader of LEO-141 (medium, backend/src/services/boilerplate.js:164). Every detected
   fingerprint is stripped from every page, but the preserved copy is capped: buildSiteWideContent

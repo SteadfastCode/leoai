@@ -76,7 +76,7 @@
     "LEO-160": {
       "order": 5,
       "title": "The new comment claims \"Cases A, B and C still exercise the absorption path\", but C is false: C's…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-160",
