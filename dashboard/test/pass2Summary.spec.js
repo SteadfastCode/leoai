@@ -33,6 +33,28 @@ describe('pass2Summary', () => {
       .toBe('1 page needed JS rendering — 1 rendered, none failed')
   })
 
+  // Since LEO-150 the tally is also persisted on entity.lastScrape.puppeteer and
+  // seeded into the same renderer, so a 03:00 refresh is readable after the fact
+  // rather than only in a live feed nobody was watching. The stored shape always
+  // carries all four counts (zeroed when no browser launched), so these two cases
+  // are the contract between the backend's shapePuppeteer and this renderer.
+  it('renders a stored run exactly as a live one', () => {
+    const stored = {
+      at: '2026-12-05T03:04:00.000Z',
+      mode: 'rescrape',
+      pagesChanged: 3,
+      puppeteer: { attempted: 25, rendered: 0, salvaged: 0, failed: 25, failures: [] },
+    }
+    expect(pass2Line(stored))
+      .toBe('25 pages needed JS rendering — 0 rendered, 25 could not be rendered and fell back to plain HTML')
+  })
+
+  it('says nothing for a stored run whose Pass 2 never fired', () => {
+    const stored = { at: '2026-12-05T03:04:00.000Z', mode: 'rescrape', puppeteer: { attempted: 0, rendered: 0, salvaged: 0, failed: 0, failures: [] } }
+    expect(pass2Line(stored)).toBe('')
+    expect(pass2Stats(stored)).toBe(null)
+  })
+
   it('tolerates junk counts and a missing failures array', () => {
     const s = pass2Stats({ puppeteer: { attempted: '4', rendered: null, failed: 'x' } })
     expect(s).toEqual({ attempted: 4, rendered: 0, salvaged: 0, failed: 0, failures: [] })

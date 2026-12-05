@@ -14,6 +14,42 @@ const lastScrapeFailedUrlSchema = new mongoose.Schema(
   { _id: false }
 );
 
+// One page whose Pass 2 render failed (LEO-150), in the shape puppeteerNav's
+// recordFailure already collects: a URL and the single-line reason the render
+// was abandoned. Separate from lastScrapeFailedUrlSchema above because a
+// fallen-back page is NOT a lost page — its plain-HTML text was still stored,
+// so there is no HTTP status to carry and it must never render as "not learned".
+const lastScrapePass2FailureSchema = new mongoose.Schema(
+  {
+    url:    { type: String },
+    reason: { type: String },
+  },
+  { _id: false }
+);
+
+// The latest crawl's Pass 2 (Puppeteer) tally (LEO-150).
+//
+// A crawl's chunk count can look perfectly healthy while every JS-rendered page
+// quietly fell back to plain HTML — the 2026-11-14 Railway case LEO-146 shipped
+// the tally for. But that tally lived only in the live socket payload of a
+// MANUALLY triggered scrape: LeoRefresh built its own summary without it, and
+// nothing persisted it. So the 03:00 UTC refreshes — the unattended runs that
+// would quietly thin a KB, with nobody watching the feed — left no record of
+// Pass 2 at all.
+//
+// Every count optional with a 0 default and no `required`: a crawl in which
+// Pass 2 never fired stores zeros, which the dashboard renders as nothing.
+const lastScrapePuppeteerSchema = new mongoose.Schema(
+  {
+    attempted: { type: Number, default: 0 },
+    rendered:  { type: Number, default: 0 },
+    salvaged:  { type: Number, default: 0 },
+    failed:    { type: Number, default: 0 },
+    failures:  { type: [lastScrapePass2FailureSchema], default: [] },
+  },
+  { _id: false }
+);
+
 // The latest crawl's own summary (LEO-115).
 //
 // LEO-056 persisted the not-learned URLs only on the run's ScrapeSnapshot, and
@@ -39,6 +75,10 @@ const lastScrapeSchema = new mongoose.Schema(
     failedUrls:       { type: [lastScrapeFailedUrlSchema], default: [] },
     skippedUrls:      { type: [String], default: [] },
     robotsDisallowed: { type: [String], default: [] },
+    // The run's Pass 2 tally (LEO-150). Written on every run including a zeroed
+    // one, for the same reason the lists above are written empty: a stored
+    // tally left behind by an older run reads as this run's.
+    puppeteer:        { type: lastScrapePuppeteerSchema, default: undefined },
     durationMs:       { type: Number },
   },
   { _id: false }

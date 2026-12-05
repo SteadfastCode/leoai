@@ -159,8 +159,43 @@ async function recordRobotsDisallowed(snapshotId, urls = [], domain = '') {
 
 // Keys copied verbatim off a scrape_complete summary onto Entity.lastScrape, so
 // a stored run renders through exactly the dashboard code a live one takes. The
-// two loss lists are handled separately below (they are re-shaped and capped).
+// two loss lists are handled separately below (they are re-shaped and capped),
+// and so is the Pass 2 tally (a nested object — see shapePuppeteer).
 const SUMMARY_KEYS = ['mode', 'pagesScraped', 'pagesChanged', 'chunksStored', 'chunksUpdated', 'durationMs'];
+
+// Shape a run's Pass 2 (Puppeteer) tally for storage on Entity.lastScrape (LEO-150).
+//
+// Same division of labour as the two shapers above: puppeteerNav only COLLECTS,
+// and every assumption the dashboard is allowed to make is established here —
+//   * the four counts are finite non-negative integers, so a junk value from an
+//     older or newer collector stores as 0 rather than failing the schema cast;
+//   * `failures` is a list of {url, reason} strings only, blanks dropped;
+//   * a missing or non-object tally shapes to the ZEROED one, never to
+//     undefined: the field is written on every run, so the previous run's tally
+//     can never survive to read as this one's. pass2Stats() in the dashboard
+//     returns null for attempted <= 0, so zeros render as nothing at all.
+const ZERO_PASS2 = { attempted: 0, rendered: 0, salvaged: 0, failed: 0, failures: [] };
+const wholeCount = (n) => {
+  const v = Math.trunc(Number(n));
+  return Number.isFinite(v) && v > 0 ? v : 0;
+};
+function shapePuppeteer(tally) {
+  if (!tally || typeof tally !== 'object') return { ...ZERO_PASS2 };
+  const failures = [];
+  for (const entry of Array.isArray(tally.failures) ? tally.failures : []) {
+    if (!entry || typeof entry !== 'object') continue;
+    const url = typeof entry.url === 'string' ? entry.url.trim() : '';
+    if (!url) continue;
+    failures.push({ url, reason: typeof entry.reason === 'string' ? entry.reason : '' });
+  }
+  return {
+    attempted: wholeCount(tally.attempted),
+    rendered:  wholeCount(tally.rendered),
+    salvaged:  wholeCount(tally.salvaged),
+    failed:    wholeCount(tally.failed),
+    failures,
+  };
+}
 
 // A crawl can lose up to MAX_PAGES URLs, and GET /api/dashboard/entities returns
 // every entity document in full — so the STORED lists are capped while the
@@ -198,8 +233,13 @@ async function recordLastScrape(domain, summary = {}) {
   // lists, so they take the same string shaper.
   lastScrape.skippedUrls = cap(shapeRobotsDisallowed(summary.skippedUrls), 'skippedUrls');
   lastScrape.robotsDisallowed = cap(shapeRobotsDisallowed(summary.robotsDisallowed), 'robotsDisallowed');
+  // The Pass 2 tally (LEO-150). Capped like the lists above — puppeteerNav stops
+  // recording at 20 failures, so this never binds unless that cap is raised.
+  lastScrape.puppeteer = shapePuppeteer(summary.puppeteer);
+  lastScrape.puppeteer.failures = cap(lastScrape.puppeteer.failures, 'pass-2 render failures');
 
   const mode = lastScrape.mode || 'unknown';
+  const pass2 = lastScrape.puppeteer;
   try {
     const updated = await Entity.findOneAndUpdate({ domain }, { lastScrape });
     if (!updated) {
@@ -207,9 +247,23 @@ async function recordLastScrape(domain, summary = {}) {
       return null;
     }
     debug('light', `${domain}: stored the ${mode} run's summary on entity.lastScrape — ${lastScrape.failedUrls.length} not learned, ${lastScrape.skippedUrls.length} embed-skipped, ${lastScrape.robotsDisallowed.length} robots-disallowed (source: this run's scrape_complete summary)`);
+    // Its own line at the light tier WHEN Pass 2 actually ran, because this is
+    // the number an unattended refresh used to leave nowhere at all: a crawl
+    // whose every render fell back to plain HTML is indistinguishable from a
+    // clean one by page and chunk counts alone (LEO-150). A crawl that launched
+    // no browser has nothing to report and drops to normal, so the light tier
+    // stays one line per run on a server-rendered site.
+    if (pass2.attempted > 0) {
+      debug('light', `${domain}: Pass 2 — ${pass2.attempted} page(s) needed JS rendering, ${pass2.rendered} rendered${pass2.salvaged ? ` (${pass2.salvaged} salvaged)` : ''}, ${pass2.failed} fell back to plain HTML (source: this run's puppeteer tally, stored on entity.lastScrape.puppeteer)`);
+    } else {
+      debug('normal', `  ${domain}: Pass 2 stored as zeros — source: this run's puppeteer tally fired for no page, and writing it anyway stops the previous run's reading as this one's`);
+    }
     debug('normal', `  ${domain}: keys ${Object.keys(lastScrape).join(', ')}`);
     for (const f of lastScrape.failedUrls) {
       debug('verbose', `  ${domain}: not learned ${f.url} — ${f.reason}${f.status ? ` (HTTP ${f.status})` : ''}`);
+    }
+    for (const f of pass2.failures) {
+      debug('verbose', `  ${domain}: render failed ${f.url} — ${f.reason} (plain HTML used instead)`);
     }
     return lastScrape;
   } catch (err) {
@@ -683,6 +737,11 @@ async function persistRescrapeResult({ domain, result, io = null }) {
     skippedUrls: [...skippedUrls],
     failedUrls,
     robotsDisallowed,
+    // The crawl's Pass 2 tally (LEO-150). Taken from the result rather than
+    // rebuilt, so the stored copy is the same object both scrape_complete
+    // payloads carry — and taken HERE, in the shared path, so the nightly
+    // refresh records it without LeoRefresh having to remember to.
+    puppeteer: result.puppeteer || null,
     durationMs: result.durationMs,
   });
 
@@ -700,6 +759,7 @@ module.exports = {
   recordFailedUrls,
   shapeRobotsDisallowed,
   recordRobotsDisallowed,
+  shapePuppeteer,
   recordLastScrape,
   MAX_SNAPSHOTS_PER_DOMAIN,
   MAX_STORED_URLS,

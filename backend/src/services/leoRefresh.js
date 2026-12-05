@@ -202,6 +202,45 @@ function isDueNow(entity, now = Date.now()) {
   return refreshDecision(entity, now).due;
 }
 
+// The scrape_complete payload for one refresh, built from the crawl's result and
+// what persistRescrapeResult actually wrote.
+//
+// Pure, and exported ONLY so its shape is unit-testable (see
+// backend/test/leo-refresh-summary.test.js). This object is the entire record an
+// unattended refresh leaves in the dashboard: it is emitted to the Crawls feed
+// and nowhere else, so a field this builder forgets is a field the 03:00 runs
+// simply do not report. LEO-150 was exactly that — `puppeteer` was added to
+// routes/scrape.js's rescrape summary and never to this one, so the Pass 2
+// tally existed only for a manually triggered scrape. A test over the shape is
+// cheaper than noticing the omission in a 3am log six weeks later.
+function buildRefreshSummary(result = {}, persisted = {}) {
+  const changed = result.changedUrls || [];
+  const unchanged = result.unchangedUrls || [];
+  return {
+    success: true,
+    mode: 'rescrape',
+    source: 'leorefresh',
+    pagesChecked: changed.length + unchanged.length,
+    pagesChanged: persisted.pagesChanged,
+    pagesUnchanged: unchanged.length,
+    chunksUpdated: persisted.chunksUpdated,
+    // The dashboard's "Not learned" section reads these off scrape_complete, so a
+    // nightly refresh reports its lost URLs exactly as a manual rescrape does (LEO-056).
+    skippedUrls: result.skippedUrls || [],
+    failedUrls: persisted.failedUrls,
+    // What robots.txt would have excluded (LEO-071). Reported, not acted on —
+    // unless this entity has crawlSettings.honorRobots on.
+    robotsDisallowed: persisted.robotsDisallowed,
+    // Pass 2 tally (LEO-146, carried here by LEO-150): how many pages needed JS
+    // rendering and how many could not be rendered. `null` rather than absent
+    // when the crawl reports none, matching routes/scrape.js — the dashboard's
+    // pass2Line() renders nothing for both.
+    puppeteer: result.puppeteer || null,
+    durationMs: result.durationMs,
+    durationFormatted: formatDuration(result.durationMs),
+  };
+}
+
 async function runRefreshForEntity(entity, io) {
   const domain = entity.domain;
   const url = `https://${domain}`;
@@ -232,28 +271,18 @@ async function runRefreshForEntity(entity, io) {
 
     await Entity.findOneAndUpdate({ domain }, { lastScrapedAt: new Date(), leoRefreshLastRun: new Date() });
 
-    const summary = {
-      success: true,
-      mode: 'rescrape',
-      source: 'leorefresh',
-      pagesChecked: result.changedUrls.length + result.unchangedUrls.length,
-      pagesChanged,
-      pagesUnchanged: result.unchangedUrls.length,
-      chunksUpdated,
-      // The dashboard's "Not learned" section reads these off scrape_complete, so a
-      // nightly refresh reports its lost URLs exactly as a manual rescrape does (LEO-056).
-      skippedUrls: result.skippedUrls || [],
-      failedUrls,
-      // What robots.txt would have excluded (LEO-071). Reported, not acted on —
-      // unless this entity has crawlSettings.honorRobots on.
-      robotsDisallowed,
-      durationMs: result.durationMs,
-      durationFormatted: formatDuration(result.durationMs),
-    };
+    const summary = buildRefreshSummary(result, { pagesChanged, chunksUpdated, failedUrls, robotsDisallowed });
 
     io.to(`domain:${domain}`).emit('scrape_complete', summary);
     const lost = (summary.failedUrls?.length || 0) + (summary.skippedUrls?.length || 0);
-    console.log(`[LeoRefresh] Done ${domain} — ${summary.pagesChanged} pages changed in ${summary.durationFormatted}${lost ? `, ${lost} not learned` : ''}`);
+    const pass2 = summary.puppeteer;
+    // Pass 2 named on the one line a refresh always logs (LEO-150): a crawl in
+    // which every render fell back to plain HTML has the same page and chunk
+    // counts as a clean one, so the counts alone never say the KB thinned.
+    const rendering = pass2 && pass2.attempted
+      ? `, ${pass2.rendered}/${pass2.attempted} JS pages rendered${pass2.failed ? ` (${pass2.failed} fell back to plain HTML)` : ''}`
+      : '';
+    console.log(`[LeoRefresh] Done ${domain} — ${summary.pagesChanged} pages changed in ${summary.durationFormatted}${lost ? `, ${lost} not learned` : ''}${rendering}`);
   } catch (err) {
     console.error(`[LeoRefresh] Failed for ${domain}:`, err.message);
     io.to(`domain:${domain}`).emit('scrape_complete', { success: false, source: 'leorefresh', error: err.message });
@@ -374,6 +403,7 @@ function startLeoRefreshScheduler(io) {
 module.exports = {
   startLeoRefreshScheduler,
   runHourlyTick,
+  buildRefreshSummary,
   isDueNow,
   refreshDecision,
   effectiveSchedule,
