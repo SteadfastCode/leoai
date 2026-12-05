@@ -569,6 +569,100 @@ test('a page the sweep never looked at keeps the finding already on its row', as
   assert.deepEqual(page.scanRules, ['api_key'], 'a page this run never re-read keeps its finding');
 });
 
+// ── The group KEY is not a swept page (LEO-159) ────────────────────────────
+//
+// getGroupUrl() maps '/staff/ann' → '/staff/' and any root-level thin page →
+// '/', so a group's url is routinely a real crawlable page: the listing page, or
+// the home page. tallyChunkCounts credits chunk.url, so the group url always
+// lands in chunkCountByUrl, and the pass above read that as "a page this run
+// looked at". The no-upsert guard stopped it minting a row at a synthetic url; it
+// never stopped it writing to one that already exists. Both tests below are red
+// against the pass as LEO-116 shipped it.
+//
+// The group's members are credited through sourceUrls either way — that part is
+// LEO-116's and must keep working, so each test asserts it alongside.
+
+test('a real page row at the group url keeps its finding when the group trips nothing', async () => {
+  await seed();
+  await seedThinPages();
+  // The listing page itself: an ordinary crawled page that happens to sit at the
+  // url getGroupUrl() derives for its children, carrying a finding from the last
+  // crawl that DID read it. This run leaves it alone — it is not in
+  // pageHashUpdates, so its content was never re-read.
+  await ScrapedPage.create({ domain: DOMAIN, url: GROUP, contentHash: 'staff-same', chunkCount: 1, scanRules: ['api_key'] });
+
+  await persistRescrapeResult({ domain: DOMAIN, result: groupResult(CLEAN_GROUP) });
+
+  const listing = await ScrapedPage.findOne({ domain: DOMAIN, url: GROUP }).lean();
+  assert.deepEqual(
+    listing.scanRules,
+    ['api_key'],
+    'the listing page was not re-read this run, so a clean group must not blank its live finding'
+  );
+  assert.equal(listing.contentHash, 'staff-same', 'and nothing else on its row moved either');
+
+  // LEO-116 still holds for the members, which WERE re-read into the group.
+  for (const url of [ANN, BOB]) {
+    const page = await ScrapedPage.findOne({ domain: DOMAIN, url }).lean();
+    assert.deepEqual(page.scanRules, [], `${url} contributed to the clean group, so its own row clears`);
+  }
+});
+
+test('a secret in a member card is not attributed to the page at the group url', async () => {
+  await seed();
+  await seedThinPages();
+  await ScrapedPage.create({ domain: DOMAIN, url: GROUP, contentHash: 'staff-same', chunkCount: 1 });
+
+  await persistRescrapeResult({ domain: DOMAIN, result: groupResult(FLAGGED_GROUP) });
+
+  const listing = await ScrapedPage.findOne({ domain: DOMAIN, url: GROUP }).lean();
+  assert.deepEqual(
+    listing.scanRules,
+    [],
+    'the secret is on a member card, not on the listing page the group url names'
+  );
+
+  for (const url of [ANN, BOB]) {
+    const page = await ScrapedPage.findOne({ domain: DOMAIN, url }).lean();
+    assert.deepEqual(page.scanRules, ['labelled_password'], `${url} is a member and must still be flagged`);
+  }
+});
+
+// The exclusion is by contribution, not by name: getGroupUrl('/') === '/', so a
+// thin HOME page is a genuine member of the root group — named in sourceUrls, its
+// text re-read into the group chunk this run. Excluding every group url by name
+// would have silently dropped its verdict instead.
+const rootMemberResult = (groupContent) => ({
+  embeddedChunks: [],
+  thinGroupChunks: [chunk(ROOT, groupContent, 'scraped', { sourceUrls: [ROOT, `https://${DOMAIN}/cart`] })],
+  thinGroupUrls: [ROOT],
+  changedUrls: [`https://${DOMAIN}/cart`],
+  unchangedUrls: [ROOT],
+  pageHashUpdates: [
+    { url: `https://${DOMAIN}/cart`, hash: 'cart-new', priority: 'normal', usedPuppeteer: false, contentChanged: true },
+  ],
+});
+
+test('a thin home page that is its own group\'s member still gets the verdict', async () => {
+  await ScrapedPage.insertMany([
+    { domain: DOMAIN, url: ROOT, contentHash: 'root-same', chunkCount: 1 },
+    { domain: DOMAIN, url: `https://${DOMAIN}/cart`, contentHash: 'cart-old', chunkCount: 1 },
+  ]);
+
+  await persistRescrapeResult({ domain: DOMAIN, result: rootMemberResult(FLAGGED_GROUP) });
+  let root = await ScrapedPage.findOne({ domain: DOMAIN, url: ROOT }).lean();
+  assert.deepEqual(
+    root.scanRules,
+    ['labelled_password'],
+    'the home page is named in sourceUrls, so it WAS re-read and its verdict is this run\'s'
+  );
+  assert.equal(root.contentHash, 'root-same', 'recording the finding must not touch its content state');
+
+  await persistRescrapeResult({ domain: DOMAIN, result: rootMemberResult(CLEAN_GROUP) });
+  root = await ScrapedPage.findOne({ domain: DOMAIN, url: ROOT }).lean();
+  assert.deepEqual(root.scanRules, [], 'and it clears itself the run it stops tripping');
+});
+
 // ── The run's own summary, on the entity, unconditionally (LEO-115) ────────
 //
 // LEO-056's copies hang off the run's ScrapeSnapshot, and createSnapshot returns

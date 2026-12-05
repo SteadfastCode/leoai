@@ -342,6 +342,33 @@ async function clearChunksForUrl(domain, pageUrl) {
   return deleted;
 }
 
+// Report which synthetic group keys the sweep-verdict pass stepped over, and
+// whether stepping over them actually protected anything (LEO-159).
+//
+// Read-only, and best-effort: this is a log line, so a failure here must never
+// abort a persistence run that has already written its chunks. The light tier
+// fires only for a key that a REAL page row sits at — the case the pass used to
+// corrupt — and names the finding that row kept, because "nothing happened" is
+// only useful in the log if it says what would otherwise have been overwritten.
+async function logGroupKeysSkipped(domain, groupKeysOnly) {
+  if (groupKeysOnly.length === 0) return;
+  let rows = [];
+  try {
+    rows = await ScrapedPage.find({ domain, url: { $in: groupKeysOnly } }, 'url scanRules').lean();
+  } catch (err) {
+    debug('normal', `${domain}: could not check for page rows at ${groupKeysOnly.length} group key(s) — source: ${err.message}`);
+    return;
+  }
+  for (const row of rows) {
+    const kept = (row.scanRules || []).length > 0 ? row.scanRules.join(', ') : 'no finding';
+    debug('light', `${domain}: ${row.url} — kept its stored scan verdict (${kept}), the group filed at the same url did NOT overwrite it — source: a real page row sits at this group key and no chunk this run names the url in sourceUrls, so the page itself was never re-read`);
+  }
+  const bare = groupKeysOnly.length - rows.length;
+  if (bare > 0) {
+    debug('normal', `${domain}: skipped the scan verdict for ${bare} group key(s) with no page row — source: synthetic group urls, nothing to write to`);
+  }
+}
+
 // Persist a rescrapeSite() result. Snapshot first (so a restore is always
 // possible), then per-URL insert-before-delete for normal chunks and thin
 // group chunks, then touch lastScrapedAt on the unchanged pages.
@@ -537,7 +564,37 @@ async function persistRescrapeResult({ domain, result, io = null }) {
     //
     // No upsert: a synthetic group URL need not have a ScrapedPage row at all, and
     // recording a finding must never mint one.
-    const sweptUrls = Object.keys(chunkCountByUrl).filter((u) => !hashUpdateUrls.has(u));
+    //
+    // But the group KEY itself is not a page this run read (LEO-159), and the
+    // no-upsert guard stopped the pass MINTING a row, never hitting one that
+    // already exists. getGroupUrl() maps '/staff/ann' → '/staff/' and any
+    // root-level thin page → '/', both of which are ordinary crawlable pages; and
+    // tallyChunkCounts credits chunk.url, so the group url always lands in
+    // chunkCountByUrl. Where a real row sits at that url and this run left the
+    // page alone — unchanged, therefore absent from pageHashUpdates — the pass
+    // wrote the GROUP's verdict onto it: a group that tripped nothing blanked a
+    // live finding on a page whose content was never re-read, and symmetrically a
+    // secret in a member card was attributed to the listing page. The sentence
+    // above ("contributed no chunk ⇒ not looked at") is sound for a page url and
+    // simply does not hold for a group key.
+    //
+    // Excluded by CONTRIBUTION, not by name: the root is its own group
+    // (getGroupUrl('/') === '/'), so a thin home page is a genuine member of the
+    // root group and its text WAS re-read this run. Any group url that some chunk
+    // names in sourceUrls is therefore a contributing page and keeps its verdict;
+    // one that appears only as a group's chunk.url does not. Members are still
+    // credited through sourceUrls exactly as before, so nothing is lost by
+    // dropping the key — a thin page's own row is the only row it has.
+    const contributedUrls = new Set(
+      [...embeddedChunks, ...thinGroupChunks].flatMap((c) =>
+        (c.sourceUrls || []).length > 0 ? c.sourceUrls : [c.url]
+      ).filter(Boolean)
+    );
+    const groupKeysOnly = [...thinByUrl.keys()].filter((u) => !contributedUrls.has(u));
+    const groupKeySet = new Set(groupKeysOnly);
+    const sweptUrls = Object.keys(chunkCountByUrl)
+      .filter((u) => !hashUpdateUrls.has(u) && !groupKeySet.has(u));
+    await logGroupKeysSkipped(domain, groupKeysOnly);
     const sweptFlagged = sweptUrls.filter((u) => (scanRulesByUrl[u] || []).length > 0);
     const sweptCleared = sweptUrls.filter((u) => (scanRulesByUrl[u] || []).length === 0);
 
