@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-164) rescrapeSite now canonicalises its start URL and every enqueued link, but storedHashMap (and vari…**
+- [x] **(LEO-164) rescrapeSite now canonicalises its start URL and every enqueued link, but storedHashMap (and vari…**
   Found by the grader of LEO-137 (high, backend/src/services/scraper.js:1035). rescrapeSite now
   canonicalises its start URL and every enqueued link, but storedHashMap (and
   variantUrlKeys/staleUrlKeys) is still keyed by urlKey() = hostname+pathname, which normalises
