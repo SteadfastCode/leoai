@@ -52,8 +52,26 @@
 // always exempt from dedup" is a repo-wide invariant — and a bio that appears
 // on a listing page and its own detail page is on 2 pages, under MIN_PAGES. The
 // pass does not engage at all on a site of fewer than MIN_SITE_PAGES pages, so
-// a 4-page site cannot have a third of its prose called chrome. And a stripped
-// block is never destroyed: it is in the 'Site-wide info' chunk.
+// a 4-page site cannot have a third of its prose called chrome.
+//
+// Why a stripped block is never destroyed (LEO-170). That claim used to be
+// false. The preserved copy was ONE chunk capped at 25 blocks and 1700 chars,
+// ranked by infoScore, and every block past the cap was still stripped from
+// every page while being stored nowhere. It bit hardest on exactly the text the
+// old BOILERPLATE_MAX rule protected: eligible() has no upper length bound, so
+// a mission statement or a long footer blurb repeated site-wide is now stripped
+// — and with an infoScore of 0 it is the first thing a length budget drops.
+//
+// So the strip set is now exactly what the preserved copy holds. The detected
+// blocks are packed, in rank order, into up to MAX_CHUNKS chunks of
+// MAX_CHUNK_LEN each, and a block there is no room for is NOT CALLED SITE-WIDE
+// at all: report() leaves its fingerprint out of the set the next crawl strips,
+// and it goes on living in every page it appears on, exactly as it did before
+// this module existed. The caps bound how much chrome the strip is willing to
+// take; they can no longer bound what survives the crawl. A block longer than
+// MAX_CHUNK_LEN on its own therefore never fits and is never stripped — which
+// is also how the cap finally holds for the first block of a chunk, where the
+// old loop admitted an oversized block unconditionally.
 //
 // Why an unchanged page is re-chunked (LEO-169). Stripping happens where
 // keepPara runs, i.e. only for a page the crawl re-chunks — and a smart
@@ -89,10 +107,14 @@
 //                    or the date the cached selectors were stored; plus one per
 //                    chunk siteWideChunks() emits, naming what produced it;
 //                    plus one per crawl counting the pages re-chunked on their
-//                    chrome stamp alone (LEO-169)
+//                    chrome stamp alone (LEO-169); plus one naming how many
+//                    detected blocks the preserved copy had no room for and so
+//                    are NOT stripped, and how many of those this crawl was
+//                    still stripping (LEO-170)
 //   normal           adds every block the threshold rejected, with its count,
-//                    and names each of those re-chunked pages with the stamp
-//                    its stored chunks carry and the one this crawl computed
+//                    names each of those re-chunked pages with the stamp its
+//                    stored chunks carry and the one this crawl computed, and
+//                    names each block left unstripped with the cap that did it
 //   verbose          adds a line per page whose text contributed a fingerprint
 //
 // Unit-tested in backend/test/boilerplate.test.js against fixture "sites".
@@ -111,8 +133,14 @@ const MIN_PAGES = 3;
 const MIN_SITE_PAGES = 5;
 // Blocks shorter than this are tokens, not content ("Menu", "›", "2026").
 const MIN_BLOCK_LEN = 8;
-// Hard caps on the 'Site-wide info' chunk so it stays a chunk, not a page dump.
-const MAX_BLOCKS = 25;
+// Hard caps on the preserved copy. MAX_CHUNK_LEN bounds the repeated text in
+// ONE 'Site-wide info' chunk so it stays a chunk and not a page dump;
+// MAX_CHUNKS bounds how many of them a crawl may emit. Four is deliberately
+// generous — 6.8 KB of text repeated on 40% of a site's pages is far more than
+// the measured cases (a nav list, a reCAPTCHA notice, a footer address block) —
+// because overflow no longer destroys anything: it falls back to leaving the
+// block on its pages. See the LEO-170 note in the header.
+const MAX_CHUNKS = 4;
 const MAX_CHUNK_LEN = 1700;
 // A cached Pass-1 answer older than this is recomputed — sites get redesigned.
 const PASS1_MAX_AGE_DAYS = 30;
@@ -204,8 +232,10 @@ function chromeStamp(text, known) {
   return crypto.createHash('sha256').update([...hits].sort().join(',')).digest('hex').slice(0, 16);
 }
 
-// Blocks that carry the information a visitor actually asks for go into the
-// 'Site-wide info' chunk first, so a cap can only ever drop the dross.
+// Blocks that carry the information a visitor actually asks for are packed
+// first, so they land in part 1 — the chunk a visitor's question is most likely
+// to retrieve — and an overflow can only ever push the dross out of the strip
+// set, never the hours or the address.
 const INFO_RE = [
   /\d{1,2}(:\d{2})?\s*(am|pm|a\.m\.|p\.m\.)/i,                       // clock time
   /\b(sun|mon|tue|wed|thu|fri|sat)(day|s|\.)?\b/i,                   // weekday
@@ -230,27 +260,82 @@ function siteWideUrlFor(baseUrl) {
 }
 
 /**
- * Build the single 'Site-wide info' chunk's content from the detected blocks.
- * Returns null when there is nothing worth keeping.
+ * Pack the detected blocks into the preserved copy (LEO-170).
+ *
+ * Returns `{ groups, dropped }`. `groups` is one array of hits per 'Site-wide
+ * info' chunk, in rank order — info-bearing blocks first, so part 1 is the one
+ * carrying the hours and the address. `dropped` is every hit there was no room
+ * for, each tagged with `why`.
+ *
+ * A dropped hit is not site-wide as far as the rest of the module is concerned:
+ * report() keeps its fingerprint out of the set the next crawl strips, so the
+ * block stays in its pages instead of being removed and stored nowhere. Two
+ * ways to be dropped:
+ *
+ *   'oversized' — longer than MAX_CHUNK_LEN by itself, so it cannot fit even an
+ *                 empty chunk. Deterministic: such a block is never stripped on
+ *                 any crawl, whatever else the site repeats.
+ *   'budget'    — it would have needed chunk MAX_CHUNKS + 1.
+ *
+ * Packing is greedy over the ranked list rather than best-fit: a later, shorter
+ * block may still slot into the chunk in progress, but nothing is reordered to
+ * make something fit, because the rank order is what decides which chunk the
+ * information-bearing text lands in.
  */
-function buildSiteWideContent(blocks, baseUrl) {
+function splitSiteWide(blocks) {
   const ranked = [...blocks]
     .map((b, i) => ({ ...b, rank: infoScore(b.text), i }))
-    .sort((a, b) => b.rank - a.rank || b.pages - a.pages || a.i - b.i)
-    .slice(0, MAX_BLOCKS);
+    .sort((a, b) => b.rank - a.rank || b.pages - a.pages || a.i - b.i);
 
-  const kept = [];
+  const groups = [];
+  const dropped = [];
+  let current = [];
   let len = 0;
-  for (const b of ranked) {
-    if (len + b.text.length + 2 > MAX_CHUNK_LEN && kept.length > 0) continue;
-    kept.push(b.text);
-    len += b.text.length + 2;
-  }
-  if (kept.length === 0) return null;
 
+  for (const b of ranked) {
+    // The '\n\n' the join below writes, counted for the last block of a chunk
+    // too: 2 chars of slack, which is the pre-LEO-170 arithmetic kept as-is.
+    const cost = b.text.length + 2;
+    if (cost > MAX_CHUNK_LEN) { dropped.push({ ...b, why: 'oversized' }); continue; }
+    if (len + cost > MAX_CHUNK_LEN) {
+      // `current` is non-empty here — len > 0, because a cost over the whole
+      // budget was already taken by the branch above. Flushing it makes
+      // groups.length + 1 chunks, and the one we are about to open is the next.
+      if (groups.length + 2 > MAX_CHUNKS) { dropped.push({ ...b, why: 'budget' }); continue; }
+      groups.push(current);
+      current = [];
+      len = 0;
+    }
+    current.push(b);
+    len += cost;
+  }
+  if (current.length > 0) groups.push(current);
+
+  return { groups, dropped };
+}
+
+/** Render packed groups as chunk contents — one string per chunk. */
+function renderSiteWide(groups, baseUrl) {
   let host = baseUrl;
   try { host = new URL(baseUrl).hostname; } catch { /* keep the raw string */ }
-  return `[Source: ${siteWideUrlFor(baseUrl)}]\n[H1] Site-wide info\n\nThis information appears on every page of ${host}.\n\n${kept.join('\n\n')}`;
+  const head = `[Source: ${siteWideUrlFor(baseUrl)}]\n[H1] Site-wide info`;
+  return groups.map((group, i) => {
+    // Every part carries the same [H1], so the set reads as one thing in the
+    // chunk viewer and in retrieval; the part number lives in the sentence
+    // under it. A single part is worded exactly as it was before LEO-170, so a
+    // site whose chrome already fit produces byte-identical text and
+    // scrapePersist's set comparison leaves its stored chunk alone.
+    const part = groups.length > 1 ? ` (part ${i + 1} of ${groups.length})` : '';
+    return `${head}\n\nThis information appears on every page of ${host}${part}.\n\n${group.map((b) => b.text).join('\n\n')}`;
+  });
+}
+
+/**
+ * Build the 'Site-wide info' chunk contents from the detected blocks — one
+ * string per chunk, `[]` when there is nothing worth keeping.
+ */
+function buildSiteWideContent(blocks, baseUrl) {
+  return renderSiteWide(splitSiteWide(blocks).groups, baseUrl);
 }
 
 /**
@@ -264,7 +349,9 @@ function buildSiteWideContent(blocks, baseUrl) {
  *   crawl strips from it, and whether that differs from what its stored chunks
  *   were built against (LEO-169). `stale` is the crawl's cue to re-chunk a page
  *   whose content hash did not move.
- * `report()` — the set for the next crawl, plus the blocks behind it.
+ * `report()` — the set for the next crawl, plus the blocks behind it. Only the
+ *   blocks the preserved copy actually holds: a block that does not fit is left
+ *   on its pages rather than stripped and stored nowhere (LEO-170).
  * `siteWideChunks(embed)` — the crawl's embedded site-wide chunks, or [].
  */
 function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
@@ -321,9 +408,28 @@ function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
 
   function report() {
     const hits = detected();
-    for (const h of hits) {
+    // Only what the preserved copy actually holds may be stripped (LEO-170).
+    const { groups, dropped } = splitSiteWide(hits);
+    const droppedFps = new Set(dropped.map((d) => d.fp));
+    const kept = hits.filter((h) => !droppedFps.has(h.fp));
+
+    for (const h of kept) {
       const already = knownSet.has(h.fp) ? 'already stripped this crawl' : 'NEW — stripped from the next crawl on';
       debug('light', `${domain || baseUrl}: site-wide "${h.text.slice(0, 70)}" — source: on ${h.pages}/${pageCount} pages, ${already}`);
+    }
+    if (dropped.length > 0) {
+      // Named at light tier because it is a change of verdict, not a statistic:
+      // these blocks stay in the corpus page by page, and any of them the
+      // PREVIOUS crawl's set stripped comes back on the pages it is on.
+      const returning = dropped.filter((d) => knownSet.has(d.fp)).length;
+      const back = returning > 0 ? `, ${returning} of them stripped during this crawl, so those pages get that text back` : '';
+      debug('light', `${domain || baseUrl}: ${dropped.length} repeated block(s) left on their pages instead of stripped${back} — source: no room in the preserved copy (${groups.length}/${MAX_CHUNKS} chunk(s) of ${MAX_CHUNK_LEN} chars); first is "${dropped[0].text.slice(0, 70)}"`);
+      for (const d of dropped) {
+        const why = d.why === 'oversized'
+          ? `${d.text.length} chars, over the ${MAX_CHUNK_LEN}-char cap for a single chunk`
+          : `the ${MAX_CHUNKS}-chunk preserved copy was already full`;
+        debug('normal', `${domain || baseUrl}: not stripping "${d.text.slice(0, 70)}" — source: ${why}, on ${d.pages}/${pageCount} pages`);
+      }
     }
     if (pageCount < MIN_SITE_PAGES) {
       debug('light', `${domain || baseUrl}: no site-wide pass — source: ${pageCount} page(s) crawled, under the ${MIN_SITE_PAGES}-page floor`);
@@ -332,8 +438,8 @@ function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
       debug('light', `${domain || baseUrl}: ${stampStale} page(s) re-chunked with no content change — source: their stored chunks were built against a different chrome stamp (LEO-169 backfill)`);
     }
     return {
-      fingerprints: hits.map((h) => h.fp),
-      blocks: hits.map((h) => h.text),
+      fingerprints: kept.map((h) => h.fp),
+      blocks: kept.map((h) => h.text),
       pageCount,
     };
   }
@@ -343,47 +449,60 @@ function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
    * (scraper.js passes embeddings.embedTexts) so this module stays testable
    * without a network call. Returns [] when there is nothing to keep.
    *
-   *   [0]  the 'Site-wide info' chunk — one copy of every repeated block.
-   *   [1]  a dedicated '[H2] Hours' chunk, when those blocks hold an hours
-   *        table (LEO-167 — see the header note).
+   *   [0..n]  the 'Site-wide info' chunks — one copy of every repeated block
+   *           the strip set claims, packed across up to MAX_CHUNKS of them so
+   *           the cap can never leave a stripped block stored nowhere (LEO-170).
+   *   [last]  a dedicated '[H2] Hours' chunk, when those blocks hold an hours
+   *           table (LEO-167 — see the header note).
    *
-   * Both are filed at the same synthetic url, so scrapePersist replaces them as
+   * All are filed at the same synthetic url, so scrapePersist replaces them as
    * one set and the insert-before-delete there stays a single operation.
    */
   async function siteWideChunks(embed) {
     const hits = detected();
     if (hits.length === 0 || typeof embed !== 'function') return [];
-    const content = buildSiteWideContent(hits, baseUrl);
-    if (!content) return [];
+    const { groups } = splitSiteWide(hits);
+    const contents = renderSiteWide(groups, baseUrl);
+    if (contents.length === 0) return [];
     const url = siteWideUrlFor(baseUrl);
 
-    // First-seen order, NOT the ranked order buildSiteWideContent wants: a
-    // <br>-separated footer reaches the tally as a day line and then a time
-    // line, and buildHoursChunk pairs those two by adjacency. Ranked, they sort
-    // apart and it returns null. The hours chunk is also built from every
-    // detected block, not from buildSiteWideContent's capped list, so
-    // MAX_CHUNK_LEN can never drop the hours and leave nothing behind.
+    // First-seen order, NOT the ranked order the packer wants: a <br>-separated
+    // footer reaches the tally as a day line and then a time line, and
+    // buildHoursChunk pairs those two by adjacency. Ranked, they sort apart and
+    // it returns null. The hours chunk is also built from every detected block,
+    // not from the packed list, so no cap can drop the hours and leave nothing
+    // behind — day and time lines are short and score high on infoScore, so in
+    // practice they are packed into part 1 as well.
     const inPageOrder = [...hits].sort((a, b) => a.order - b.order).map((h) => h.text);
     const hours = buildHoursChunk(inPageOrder, url);
 
-    const texts = hours ? [content, hours.content] : [content];
+    const texts = hours ? [...contents, hours.content] : [...contents];
     const embeddings = (await embed(texts)) || [];
     if (!embeddings[0]) return [];
 
-    const out = [{
-      content,
-      url,
-      embedding: embeddings[0],
-      chunkIndex: 0,
-      pageH1: 'Site-wide info',
-      sectionH2: null,
-      label: 'Site-wide info',
-      sourceUrls: [url],
-    }];
-    debug('light', `${domain || baseUrl}: 'Site-wide info' chunk built — source: ${hits.length} site-wide block(s), ${content.length} chars, filed at ${url}`);
+    const out = [];
+    for (let i = 0; i < contents.length; i++) {
+      if (!embeddings[i]) {
+        debug('light', `${domain || baseUrl}: 'Site-wide info' part ${i + 1} of ${contents.length} dropped — source: the embedder returned ${embeddings.length} vector(s) for ${texts.length} text(s)`);
+        continue;
+      }
+      const label = contents.length > 1 ? `Site-wide info (part ${i + 1})` : 'Site-wide info';
+      out.push({
+        content: contents[i],
+        url,
+        embedding: embeddings[i],
+        chunkIndex: out.length,
+        pageH1: 'Site-wide info',
+        sectionH2: null,
+        label,
+        sourceUrls: [url],
+      });
+      debug('light', `${domain || baseUrl}: '${label}' chunk built — source: ${groups[i].length} of the crawl's ${hits.length} site-wide block(s), ${contents[i].length} chars, filed at ${url}`);
+    }
 
-    if (hours && embeddings[1]) {
-      out.push({ ...hours, embedding: embeddings[1], chunkIndex: 1, pageH1: 'Site-wide info' });
+    const hoursEmbedding = hours ? embeddings[contents.length] : null;
+    if (hours && hoursEmbedding) {
+      out.push({ ...hours, embedding: hoursEmbedding, chunkIndex: out.length, pageH1: 'Site-wide info' });
       debug('light', `${domain || baseUrl}: standalone 'Hours' chunk built — source: an hours table among the site-wide blocks, which keepPara strips from every page, filed at ${url}`);
     } else if (hours) {
       debug('light', `${domain || baseUrl}: 'Hours' chunk dropped — source: the embedder returned ${embeddings.length} vector(s) for ${texts.length} text(s)`);
@@ -449,6 +568,7 @@ module.exports = {
   isBoilerplate,
   chromeStamp,
   buildSiteWideContent,
+  splitSiteWide,
   siteWideUrlFor,
   cachedStructure,
   chromeUpdate,
@@ -457,5 +577,7 @@ module.exports = {
   MIN_RATIO,
   MIN_PAGES,
   MIN_SITE_PAGES,
+  MAX_CHUNKS,
+  MAX_CHUNK_LEN,
   PASS1_MAX_AGE_DAYS,
 };

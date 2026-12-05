@@ -29,9 +29,12 @@ const {
   siteWideUrlFor,
   cachedStructure,
   chromeUpdate,
+  splitSiteWide,
   fingerprint,
   eligible,
   MIN_SITE_PAGES,
+  MAX_CHUNKS,
+  MAX_CHUNK_LEN,
   PASS1_MAX_AGE_DAYS,
 } = require('../src/services/boilerplate');
 
@@ -76,8 +79,25 @@ const HOURS = 'Monday - Saturday\n7 am - 2 pm\nSunday\n8 am - 2 pm';
 
 /** The fixture site with that block appended to every page. */
 function hoursSite(block = `[SB]${HOURS}`) {
-  return fixtureSite().map((p) => ({ url: p.url, text: [p.text, block].join('\n\n') }));
+  return siteWithChrome([block]);
 }
+
+/** The fixture site with `blocks` appended as chrome to every page. */
+function siteWithChrome(blocks) {
+  return fixtureSite().map((p) => ({ url: p.url, text: [p.text, ...blocks].join('\n\n') }));
+}
+
+// A unique repeated block of roughly `len` chars with an infoScore of 0 — no
+// digits, no day words, no address or price — i.e. the shape the LEO-170
+// ranking sorts to the BACK of the preserved copy, which is what used to get it
+// stripped from every page and stored nowhere.
+function blurb(tag, len) {
+  const filler = 'lorem ipsum dolor amet consectetur adipiscing elit sed eiusmod tempor ';
+  return `${tag} ${filler.repeat(Math.ceil(len / filler.length))}`.slice(0, len).trim();
+}
+
+/** The 'Site-wide info' parts of a chunk set, as one string. */
+const infoText = (chunks) => chunks.filter((c) => c.label !== 'Hours').map((c) => c.content).join('\n\n');
 
 test('a block on most pages of the fixture site is detected; a two-page bio is not', () => {
   const chrome = createChromeTracker({ baseUrl: 'https://gbc.test', domain: 'gbc.test' });
@@ -130,11 +150,13 @@ test("the 'Site-wide info' chunk keeps the footer and omits the consent banner",
   const chrome = createChromeTracker({ baseUrl: 'https://gbc.test/', domain: 'gbc.test' });
   chrome.note(fixtureSite());
 
-  const content = buildSiteWideContent(chrome.detected(), 'https://gbc.test/');
+  const [content, ...extraParts] = buildSiteWideContent(chrome.detected(), 'https://gbc.test/');
+  assert.deepEqual(extraParts, [], 'this site\'s chrome fits one chunk');
   assert.match(content, /\[H1\] Site-wide info/);
+  assert.ok(!content.includes('part 1 of'), 'and a single part is worded as it always was');
   assert.ok(content.includes(FOOTER), 'the service times and address survive');
   assert.ok(!content.includes('Accept all'), 'the consent banner is not promoted');
-  // Info-bearing blocks are ranked first, so a cap can only drop the dross.
+  // Info-bearing blocks are ranked first, so they land in part 1.
   assert.ok(content.indexOf(FOOTER) < content.indexOf(NAV));
 
   let asked = null;
@@ -158,7 +180,114 @@ test('no detected blocks means no chunk, and a missing embedder means no chunk',
   const full = createChromeTracker({ baseUrl: 'https://gbc.test' });
   full.note(fixtureSite());
   assert.deepEqual(await full.siteWideChunks(undefined), []);
-  assert.equal(buildSiteWideContent([], 'https://gbc.test'), null);
+  assert.deepEqual(buildSiteWideContent([], 'https://gbc.test'), []);
+});
+
+// ---------------------------------------------------------------------------
+// LEO-170 — the preserved copy is a cap on how much chrome the strip TAKES,
+// never a cap on what survives the crawl.
+// ---------------------------------------------------------------------------
+
+// Twelve ~700-char repeated blurbs: far more than MAX_CHUNKS * MAX_CHUNK_LEN,
+// every one of them with an infoScore of 0, which is precisely what the old
+// single-chunk ranking dropped while still stripping it from every page.
+const OVERFLOW = ['alfa', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliett', 'kilo', 'lima']
+  .map((t) => blurb(t, 700));
+
+test('every block the next crawl strips is in a site-wide chunk (LEO-170)', async () => {
+  const chrome = createChromeTracker({ baseUrl: 'https://gbc.test/', domain: 'gbc.test' });
+  chrome.note(siteWithChrome(OVERFLOW));
+
+  const detected = chrome.detected();
+  const { fingerprints, blocks } = chrome.report();
+  assert.ok(fingerprints.length > 0, 'the strip still happens');
+  assert.ok(fingerprints.length < detected.length, 'and this fixture really does overflow the cap');
+
+  const chunks = await chrome.siteWideChunks(async (texts) => texts.map((_t, i) => [i]));
+  const kept = infoText(chunks);
+  for (const b of blocks) {
+    assert.ok(kept.includes(b), `a stripped block must be preserved: "${b.slice(0, 40)}"`);
+  }
+
+  // The converse, which is the actual fix: what is NOT preserved is NOT
+  // stripped, so it goes on living in every page it appears on.
+  const strip = new Set(fingerprints);
+  const overflowed = detected.filter((h) => !strip.has(h.fp));
+  assert.ok(overflowed.length > 0);
+  for (const h of overflowed) {
+    assert.equal(isBoilerplate(h.text, { boilerplate: strip }), false, 'an unpreserved block is never stripped');
+    assert.ok(!kept.includes(h.text));
+  }
+  // The footer's address and service times are info-bearing, so they are never
+  // what overflows — they are packed into part 1.
+  assert.ok(chunks[0].content.includes(FOOTER));
+});
+
+test('the preserved copy spans parts, each inside the per-chunk cap (LEO-170)', async () => {
+  const chrome = createChromeTracker({ baseUrl: 'https://gbc.test/', domain: 'gbc.test' });
+  chrome.note(siteWithChrome([`[SB]${HOURS}`, ...OVERFLOW]));
+
+  const chunks = await chrome.siteWideChunks(async (texts) => texts.map((_t, i) => [i]));
+  const parts = chunks.filter((c) => c.label !== 'Hours');
+  assert.ok(parts.length > 1 && parts.length <= MAX_CHUNKS, `${parts.length} parts, capped at ${MAX_CHUNKS}`);
+
+  parts.forEach((c, i) => {
+    assert.equal(c.label, `Site-wide info (part ${i + 1})`);
+    assert.equal(c.pageH1, 'Site-wide info');
+    assert.equal(c.chunkIndex, i);
+    assert.equal(c.url, siteWideUrlFor('https://gbc.test/'));
+    assert.deepEqual(c.sourceUrls, [c.url]);
+    assert.deepEqual(c.embedding, [i]);
+    assert.match(c.content, new RegExp(`\\(part ${i + 1} of ${parts.length}\\)`));
+    // 'stays a chunk, not a page dump' — now true of EVERY chunk, including the
+    // first, which the old loop let through at any length.
+    assert.ok(c.content.length <= MAX_CHUNK_LEN + 200, `part ${i + 1} is ${c.content.length} chars`);
+  });
+
+  // The hours chunk still comes last, and the parts do not displace it.
+  const hours = chunks[chunks.length - 1];
+  assert.equal(hours.label, 'Hours');
+  assert.equal(hours.chunkIndex, parts.length);
+  assert.match(hours.content, /Monday - Saturday: 7 am - 2 pm/);
+});
+
+test('a repeated block too long for any chunk is left on its pages (LEO-170)', async () => {
+  const long = blurb('mission', MAX_CHUNK_LEN + 200);
+  const chrome = createChromeTracker({ baseUrl: 'https://gbc.test/', domain: 'gbc.test' });
+  chrome.note(siteWithChrome([long]));
+
+  assert.ok(chrome.detected().some((h) => h.text === long), 'it IS repeated across the site');
+  assert.ok(!chrome.report().fingerprints.includes(fingerprint(long)), 'but nothing can hold it, so nothing strips it');
+
+  const chunks = await chrome.siteWideChunks(async (texts) => texts.map(() => [0]));
+  assert.ok(!infoText(chunks).includes(long));
+  for (const c of chunks) assert.ok(c.content.length <= MAX_CHUNK_LEN + 200);
+
+  // The rest of the site's chrome is unaffected — one oversized block does not
+  // cost the footer its place.
+  assert.ok(chunks[0].content.includes(FOOTER) && chunks[0].content.includes(RECAPTCHA));
+});
+
+test('splitSiteWide packs greedily by rank and tags why a block was dropped (LEO-170)', () => {
+  const hit = (text, pages = 10) => ({ fp: fingerprint(text), text, pages, order: 0 });
+  const long = blurb('mission', MAX_CHUNK_LEN + 1);
+
+  const { groups, dropped } = splitSiteWide([hit('A plain repeated line with no information in it at all'), hit(long), hit(FOOTER)]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0][0].text, FOOTER, 'the info-bearing block is packed first');
+  assert.deepEqual(dropped.map((d) => d.why), ['oversized']);
+  assert.equal(dropped[0].text, long);
+
+  assert.deepEqual(splitSiteWide([]), { groups: [], dropped: [] });
+
+  // Enough 800-char blocks to need more chunks than the cap allows: the
+  // overflow is tagged 'budget', not silently lost.
+  const many = Array.from({ length: 3 * MAX_CHUNKS }, (_v, i) => hit(blurb(`b${String.fromCharCode(97 + i)}`, 800)));
+  const big = splitSiteWide(many);
+  assert.equal(big.groups.length, MAX_CHUNKS);
+  assert.ok(big.dropped.length > 0);
+  assert.ok(big.dropped.every((d) => d.why === 'budget'));
+  assert.equal(big.groups.flat().length + big.dropped.length, many.length, 'every block is accounted for');
 });
 
 test('isBoilerplate only fires for a known fingerprint of an eligible block', () => {
