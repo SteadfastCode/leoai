@@ -76,7 +76,7 @@
     "LEO-161": {
       "order": 5,
       "title": "Linked documents (LEO-144) are retired as dead pages.",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-161",

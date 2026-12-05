@@ -177,17 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-161) Linked documents (LEO-144) are retired as dead pages.**
-  Found by the grader of LEO-138 (high, backend/src/services/pageRetire.js:113). Linked documents
-  (LEO-144) are retired as dead pages. A stored document URL appears in NO result list when it is
-  deliberately not re-fetched (`docKnown = storedHashMap` when the linking page's hash is
-  unchanged) or when it is fetched and its text still hashes to the stored hash (embedLinkedDocs
-  `continue`s without pushing to `pages` or `chunks`). Since the rescrape queue is seeded only
-  with `baseUrl`, an off-domain Drive/PDF URL can never be crawled either, so `reachedKeys()` has
-  no evidence for it, `missedCrawls` reaches MAX_MISSES after two rescrapes, and `applyRetirement`
-  deletes the document's ScrapedPage row and all its `scraped` chunks — the brochure's
-  dates/prices leave the corpus until the next run re-fetches them (the row is gone, so
-  `known.has()` is false), producing a permanent delete/re-embed churn cycle.
 - [ ] **(LEO-162) The 'page went empty → clear its chunks' fix is only reachable inside if (hasNormalChanges || has…**
   Found by the grader of LEO-138 (medium, backend/src/services/scrapePersist.js:350). The 'page
   went empty → clear its chunks' fix is only reachable inside `if (hasNormalChanges ||
@@ -992,6 +981,17 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-161) Linked documents (LEO-144) are retired as dead pages.** (routine 2026-12-05, 974a250)
+  Found by the grader of LEO-138 (high, backend/src/services/pageRetire.js:113). Linked documents
+  (LEO-144) are retired as dead pages. A stored document URL appears in NO result list when it is
+  deliberately not re-fetched (`docKnown = storedHashMap` when the linking page's hash is
+  unchanged) or when it is fetched and its text still hashes to the stored hash (embedLinkedDocs
+  `continue`s without pushing to `pages` or `chunks`). Since the rescrape queue is seeded only
+  with `baseUrl`, an off-domain Drive/PDF URL can never be crawled either, so `reachedKeys()` has
+  no evidence for it, `missedCrawls` reaches MAX_MISSES after two rescrapes, and `applyRetirement`
+  deletes the document's ScrapedPage row and all its `scraped` chunks — the brochure's
+  dates/prices leave the corpus until the next run re-fetches them (the row is gone, so
+  `known.has()` is false), producing a permanent delete/re-embed churn cycle.
 - [x] **(LEO-160) The new comment claims "Cases A, B and C still exercise the absorption path", but C is false: C's…** (routine 2026-12-04, f5ab6a6)
   Found by the grader of LEO-147 (medium, backend/test/chunk-trailing-merge.test.js:136). The new
   comment claims "Cases A, B and C still exercise the absorption path", but C is false: C's
