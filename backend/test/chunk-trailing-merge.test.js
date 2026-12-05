@@ -12,6 +12,10 @@
 //   B  oversized section, trailing flush is PURE overlap   → nothing to add, chunk is dropped
 //   C  merge path, final flushMergeBuf body under 200      → merges, carrying its [H2] line
 //
+// All three pages must be big enough to have produced a chunk BEFORE the trailing flush:
+// a page whose whole text fits inside CHUNK_MAX comes out as one chunk and never reaches
+// the trailing merge at all (LEO-147) — that page shape is case D below, not case C.
+//
 // Fixture paragraph lengths are load-bearing: they are sized so the second flush lands on the
 // unit immediately before the short tail. If CHUNK_TARGET/CHUNK_MAX/CHUNK_OVERLAP ever move,
 // re-tune the fixtures rather than relaxing the assertions.
@@ -96,11 +100,26 @@ const SEC_A = 'Our congregation has met on this corner for ninety-one years, and
 const H2_B = 'Getting in touch with the office before you come to visit us';
 const SEC_B = 'The office sits in the annexe behind the main building, and the side door by the flagpole is the easier one to find.\n\noffice@example.org';
 
+// A second paragraph for section A, which takes it past CHUNK_MAX on its own (1952 + its
+// heading) so the section is paragraph-split and a chunk exists on the page before the
+// trailing flush runs. SEC_A alone leaves the page at 1235 chars — under CHUNK_MAX, so it
+// stays whole and the trailing flush has nothing to absorb into (LEO-147, LEO-160).
+const SEC_A_MORE = 'The building is older than anyone who uses it, and it shows its age the way old buildings do. The floor in the back corner slopes toward the radiator, the third pew from the front creaks under anybody heavier than a child, and the window above the side door has been held together with lead and patience since long before any of us arrived. None of that is on the list of things we mean to fix, because the list is short and the roof is on it. What we do keep in good repair is the ramp at the side entrance, the railing beside it, and the lighting in the lot, because those three things decide whether a person can get inside at all. A visitor who cannot get through the door has not been welcomed, however warmly we meant it, and we would rather spend the money there than on anything that only looks like hospitality. If something about the building makes it hard for you to be here, tell whoever is standing nearest the door and it will be on the list before you have finished your coffee.';
+const SEC_A_LONG = `${SEC_A}\n\n${SEC_A_MORE}`;
+
 test('C — the final flushMergeBuf merges a short trailing section, keeping its heading', () => {
   // SEC_B measures 206 chars with its H2 (so the tiny-section pre-pass leaves it alone) but
   // its body alone is 136 — exactly the gap the trailing flush used to turn into a chunk.
-  const text = ['[H1] Visiting Us', `[H2] ${H2_A}`, SEC_A, `[H2] ${H2_B}`, SEC_B].join('\n\n');
+  const text = ['[H1] Visiting Us', `[H2] ${H2_A}`, SEC_A_LONG, `[H2] ${H2_B}`, SEC_B].join('\n\n');
   const chunks = chunkText(text, 'https://example.com/visit');
+
+  // It must ABSORB, not push: the closing section's [H2] line travelled into the previous
+  // chunk's body. A header entry instead would mean the page merged whole (that is case D)
+  // and this test would be passing without reaching the trailing-merge branch at all.
+  assert.ok(chunks.length >= 2, `expected a split page, got ${chunks.length} chunk(s)`);
+  const last = chunks[chunks.length - 1];
+  assert.ok(!last.content.split('\n\n')[0].includes(H2_B), 'the absorbed heading is not a header entry');
+  assert.ok(bodyOf(last).endsWith(`[H2] ${H2_B}\n\n${SEC_B}`), 'the absorbed body carries its [H2] line');
 
   for (const c of chunks) {
     assert.ok(bodyOf(c).length >= TINY_BUF_THRESHOLD,
@@ -133,8 +152,11 @@ const header = (...lines) => ['[Source: ' + VISIT_URL + ']', ...lines].join('\n'
 // is never reached for them: the same one chunk comes out with the same body text,
 // but the second section's [H2] line is now a HEADER entry rather than a marker
 // stranded mid-body, and its anchor rides in extraAnchors from the merge instead
-// of from the absorption. Cases A, B and C still exercise the absorption path on
-// pages that really are oversized, so nothing below is untested behaviour.
+// of from the absorption. The absorption path itself is still exercised on pages
+// that really are oversized — A and B through splitOversizedSection's trailing
+// flush, C through flushMergeBuf's — but those three pass no anchors, so the
+// absorbed-anchor half of LEO-102 moved to cases G and H at the foot of this
+// file when D and E stopped reaching it (LEO-160).
 
 test('D — two small sections merge into one chunk, both headings in the header', () => {
   const text = ['[H1] Visiting Us', `[H2#welcome] ${H2_A}`, SEC_A, `[H2#office] ${H2_B}`, SEC_B].join('\n\n');
@@ -215,4 +237,56 @@ test('F — the citation builder prefers the heading this chunk actually sits un
     packContext([{ content: 'a', url: VISIT_URL, label: 'P', sectionAnchor: null }], 6000).sources[0].url,
     VISIT_URL,
   );
+});
+
+// ── Absorbed anchors, the absorption path (LEO-160) ───────────────────────────────────
+//
+// D and E are MERGE-path pages: each fits inside CHUNK_MAX whole, so the second heading
+// lands in the chunk's header block and its anchor is written by flushMergeBuf's push.
+// Neither reaches appendToLast — the other half of LEO-102, where a short final section is
+// folded into a chunk that already exists, its [H2] line travels into the BODY, and the
+// anchor has nowhere to go but extraAnchors. G and H cover that half: the same closing
+// section, on a page whose first section is oversized, so a chunk is already there when
+// the trailing flush runs. G's receiving chunk heads its own section; H's is an intro
+// section with no heading of its own, which is the case that changes what rag.js cites.
+
+test('G — a section absorbed by the trailing flush keeps its anchor in extraAnchors', () => {
+  const text = ['[H1] Visiting Us', `[H2#welcome] ${H2_A}`, SEC_A_LONG, `[H2#office] ${H2_B}`, SEC_B].join('\n\n');
+  const chunks = chunkText(text, VISIT_URL);
+
+  assert.equal(chunks.length, 2);
+  const last = chunks[1];
+  // Absorbed, not pushed: the [H2] line is in the body, and the header is unchanged.
+  assert.ok(last.content.endsWith(`[H2] ${H2_B}\n\n${SEC_B}`), 'the absorbed text carries its [H2] line');
+  assert.equal(last.content.split('\n\n')[0], header('[H1] Visiting Us', `[H2] ${H2_A}`));
+
+  // The receiving chunk's own metadata does not move...
+  assert.equal(last.sectionH2, H2_A);
+  assert.equal(last.sectionAnchor, 'welcome');
+  assert.equal(last.label, H2_A);
+  // ...so without extraAnchors the absorbed heading's DOM id leaves the corpus entirely.
+  assert.deepEqual(last.extraAnchors, ['office']);
+  assert.deepEqual(chunks[0].extraAnchors, [], 'only the chunk that received it carries it');
+
+  // This chunk heads section A, so section A is still what it is cited as (cf. case F).
+  assert.equal(packContext([last], 6000).sources[0].url, `${VISIT_URL}#welcome`);
+  assertContiguous(chunks);
+});
+
+test('H — an absorbed anchor is the cited one when the receiving chunk has no heading', () => {
+  const chunks = chunkText(['[H1] Visiting Us', SEC_A_LONG, `[H2#office] ${H2_B}`, SEC_B].join('\n\n'), VISIT_URL);
+
+  assert.equal(chunks.length, 2);
+  const last = chunks[1];
+  assert.ok(last.content.endsWith(`[H2] ${H2_B}\n\n${SEC_B}`), 'the absorbed text carries its [H2] line');
+  assert.equal(last.content.split('\n\n')[0], header('[H1] Visiting Us'));
+  assert.equal(last.sectionAnchor, null, 'an intro section has no heading, so no anchor of its own');
+  assert.deepEqual(last.extraAnchors, ['office']);
+
+  // The absorbed heading is the only heading in the chunk, so the absorbed text sits under
+  // it: before LEO-102 this page gave the visitor no anchor to deep-link to at all.
+  assert.equal(packContext([last], 6000).sources[0].url, `${VISIT_URL}#office`);
+  // The chunk before it is untouched and still has nothing to cite but the bare page.
+  assert.equal(packContext([chunks[0]], 6000).sources[0].url, VISIT_URL);
+  assertContiguous(chunks);
 });
