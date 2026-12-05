@@ -22,6 +22,11 @@
 //   2. EMBED — a chunk whose body is under MIN_CHUNK_BODY chars once the
 //      leading header block and every [Source: …] line are discounted is
 //      dropped before embedding. See chunkBody() for exactly what counts.
+//      A chunk whose builder set `minBodyExempt` is held to a body of one
+//      character rather than MIN_CHUNK_BODY: hoursChunk.js (LEO-018) exists to
+//      isolate text that is terse by nature, and its content for a one-line
+//      footer table is 30 chars of body, so the floor silently deleted it
+//      (LEO-165). Being empty still drops it — see dropNearEmptyChunks.
 //
 // Deliberately NOT here: /product/ and /product-category/ stay crawlable. The
 // item is explicit that whether a shop's catalogue belongs in the KB at all is
@@ -35,7 +40,8 @@
 // Debug tiers — CRAWL_FILTER_LOG_LEVEL = off | light | normal | verbose:
 //   off             nothing
 //   light (default) one line per skipped URL naming the RULE that skipped it,
-//                   and one per dropped chunk naming its measured body length
+//                   one per dropped chunk naming its measured body length, and
+//                   one per chunk kept only because it is minBodyExempt
 //   normal          adds every URL whose tracking parameters were stripped,
 //                   naming the parameters removed, and the per-call totals
 //   verbose         adds the dropped chunk's body text, and every URL that
@@ -47,7 +53,8 @@
 // A chunk body shorter than this is not worth an embedding: '95 Add to cart'
 // is 14 chars, a card with only a name is around 20. Kept small on purpose —
 // a real but terse answer ('Closed Sundays', 14 chars) reaches a chunk only
-// as part of a page or group with more text around it.
+// as part of a page or group with more text around it, EXCEPT where a builder
+// deliberately gave it a chunk of its own and said so with minBodyExempt.
 const MIN_CHUNK_BODY = 40;
 
 const TIERS = { off: 0, light: 1, normal: 2, verbose: 3 };
@@ -249,7 +256,14 @@ function isNearEmptyChunk(content) {
  * dropping a chunk leaves a gap in the sequence, which is harmless — nothing
  * indexes by it, and the order of what remains is unchanged.
  *
- * @param {Array<{content: string, url?: string}>} chunks
+ * `minBodyExempt` on a chunk means a builder put that text in a chunk of its
+ * own BECAUSE it is short — hoursChunk.js is the one that does, and this list
+ * is where the synthetic chunk chunkText appends meets the floor (LEO-165).
+ * The exemption is from MIN_CHUNK_BODY only, never from the empty case: a flag
+ * must not be able to buy an embedding for a chunk with no body at all, which
+ * is the '95 Add to cart' / two-URLs-and-nothing-else shape LEO-136 was about.
+ *
+ * @param {Array<{content: string, url?: string, minBodyExempt?: boolean}>} chunks
  * @returns {Array} the chunks worth keeping
  */
 function dropNearEmptyChunks(chunks) {
@@ -257,7 +271,11 @@ function dropNearEmptyChunks(chunks) {
   const kept = list.filter((chunk) => {
     const body = chunkBody(chunk && chunk.content);
     if (body.length >= MIN_CHUNK_BODY) return true;
-    debug('light', `dropped near-empty chunk ${chunk && chunk.url} — source: body ${body.length} chars (< ${MIN_CHUNK_BODY})`);
+    if (chunk && chunk.minBodyExempt && body.length > 0) {
+      debug('light', `kept short chunk ${chunk.url} — source: minBodyExempt set by its builder (label ${JSON.stringify(chunk.label ?? null)}), body ${body.length} chars (< ${MIN_CHUNK_BODY})`);
+      return true;
+    }
+    debug('light', `dropped near-empty chunk ${chunk && chunk.url} — source: body ${body.length} chars (< ${MIN_CHUNK_BODY})${chunk && chunk.minBodyExempt ? ', minBodyExempt but no body at all' : ''}`);
     debug('verbose', `  body was: ${JSON.stringify(body)}`);
     return false;
   });

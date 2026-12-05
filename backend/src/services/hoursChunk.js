@@ -21,6 +21,10 @@
 //     published in a footer repeated across the site. Those ARE site-wide chrome,
 //     so keepPara strips them from every page's paragraph list before chunkText
 //     can pass it here, and no page produces an hours chunk at all (LEO-167).
+//
+// The chunkText path runs its chunks through crawlFilter's near-empty drop
+// before embedding, and a terse hours table is under that floor — see the
+// minBodyExempt flag on the returned chunk (LEO-165).
 
 // Day words: full/abbreviated day names, plus common umbrella terms.
 const DAY_RE = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|weds?|thurs?|fri|sat|sun|daily|weekdays?|weekends?|every\s?day)\b/i;
@@ -87,6 +91,16 @@ function buildHoursChunk(paras, url) {
     sectionH2: 'Hours',
     label: 'Hours',
     sourceUrls: [url],
+    // LEO-165 — exempt from crawlFilter's MIN_CHUNK_BODY floor. This chunk is
+    // terse BY DESIGN: isolating the hours lines from the prose around them is
+    // the whole point, and chunkBody() discounts the leading
+    // '[Source: …]' / '[H2] Hours' block, so dosiedough.com's one-line footer
+    // leaves 'Monday - Saturday: 7 am - 2 pm' — 30 chars, under the floor of 40.
+    // Without the flag the LEO-136 near-empty drop deletes this chunk before it
+    // is embedded on exactly the single-line table the module was written for,
+    // and only sites with two or more paired lines keep it. Not a Chunk schema
+    // field; mongoose drops it on insert.
+    minBodyExempt: true,
   };
 }
 

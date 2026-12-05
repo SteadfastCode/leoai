@@ -8,6 +8,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { buildHoursChunk } = require('../src/services/hoursChunk');
+// The near-empty tests below cross modules on purpose — see their header.
+const { chunkText } = require('../src/services/scraper');
+const { chunkBody, dropNearEmptyChunks, MIN_CHUNK_BODY } = require('../src/services/crawlFilter');
+
+process.env.CRAWL_FILTER_LOG_LEVEL = 'off';
 
 const URL = 'https://example.com';
 
@@ -77,4 +82,52 @@ test('heading-marker paragraphs are never treated as hours lines', () => {
   assert.ok(chunk);
   assert.ok(!chunk.content.includes('[H2] Sunday Services'), 'H2 marker line must not be swept in');
   assert.match(chunk.content, /Monday - Friday: 9 am - 5 pm/);
+});
+
+// ── The chunk has to survive the LEO-136 near-empty drop (LEO-165) ───────
+//
+// embedPageData runs crawlFilter's dropNearEmptyChunks over chunkText's output,
+// and that list includes the chunk this module appends. chunkBody() discounts
+// the leading '[Source: …]' / '[H2] Hours' header as provenance, so a site that
+// states its hours in ONE day/time line — the dosiedough.com shape this module
+// was written for — had 30 chars of body against a floor of 40 and lost the
+// chunk before it was ever embedded, taking the documented top Known Issue
+// ('RAG misses what are your hours?') back with it. Only sites with two or more
+// paired lines kept it, which is why nothing here noticed.
+//
+// These assertions deliberately span both modules: each half passes its own
+// tests while the pipeline between them drops the chunk.
+
+test('a single-pair footer leaves a body under the near-empty floor', () => {
+  const chunk = buildHoursChunk(['Monday - Saturday', '7 am - 2 pm'], URL);
+  assert.ok(chunk, 'expected a chunk');
+  assert.equal(chunkBody(chunk.content), 'Monday - Saturday: 7 am - 2 pm');
+  assert.ok(
+    chunkBody(chunk.content).length < MIN_CHUNK_BODY,
+    `the fixture must measure under the ${MIN_CHUNK_BODY}-char floor or it proves nothing`,
+  );
+  assert.equal(chunk.minBodyExempt, true, 'and says so to the filter');
+});
+
+test('so the filter keeps it: a one-line hours table still reaches the embedder', () => {
+  const chunk = buildHoursChunk(['Monday - Saturday', '7 am - 2 pm'], URL);
+  assert.deepEqual(dropNearEmptyChunks([chunk]), [chunk]);
+});
+
+test('end to end: chunkText appends the hours chunk and the embed filter keeps it', () => {
+  // Extracted-page shape: [SB] block markers, blank-line-separated paragraphs,
+  // the footer hours arriving as one <br>-joined paragraph (LEO-143).
+  const text = [
+    '[H1] Dosie Dough',
+    'A family bakery in Lititz turning out European-style breads, pastries and cakes every morning.',
+    '[SB]Monday - Saturday\n7 am - 2 pm',
+  ].join('\n\n');
+
+  const chunks = chunkText(text, 'https://dosiedough.test/');
+  const hours = chunks.filter((c) => c.label === 'Hours');
+  assert.equal(hours.length, 1, 'chunkText built one');
+
+  const kept = dropNearEmptyChunks(chunks);
+  assert.deepEqual(kept.filter((c) => c.label === 'Hours'), hours, 'and it is still there at embed time');
+  assert.equal(kept.length, chunks.length, 'the page chunk is unaffected');
 });
