@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-165) dropNearEmptyChunks is applied to chunkText() output, which includes the synthetic LEO-018 hours…**
+- [x] **(LEO-165) dropNearEmptyChunks is applied to chunkText() output, which includes the synthetic LEO-018 hours…**
   Found by the grader of LEO-136 (high, backend/src/services/scraper.js:848). dropNearEmptyChunks
   is applied to chunkText() output, which includes the synthetic LEO-018 hours chunk appended at
   scraper.js:703-704. A typical terse footer hours chunk — content '[Source: …]\n[H2]
