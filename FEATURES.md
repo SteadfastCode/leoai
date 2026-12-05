@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-159) The new sweep-verdict pass treats the synthetic group URL as a swept page, so it writes/blanks sc…**
+- [x] **(LEO-159) The new sweep-verdict pass treats the synthetic group URL as a swept page, so it writes/blanks sc…**
   Found by the grader of LEO-116 (medium, backend/src/services/scrapePersist.js:391). The new
   sweep-verdict pass treats the synthetic group URL as a swept page, so it writes/blanks scanRules
   on a real ScrapedPage row that happens to sit at that URL. getGroupUrl() maps `/staff/ann` →
