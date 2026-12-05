@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-161) Linked documents (LEO-144) are retired as dead pages.**
+- [x] **(LEO-161) Linked documents (LEO-144) are retired as dead pages.**
   Found by the grader of LEO-138 (high, backend/src/services/pageRetire.js:113). Linked documents
   (LEO-144) are retired as dead pages. A stored document URL appears in NO result list when it is
   deliberately not re-fetched (`docKnown = storedHashMap` when the linking page's hash is
