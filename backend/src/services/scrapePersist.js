@@ -18,6 +18,7 @@ const { summariseRobots } = require('./robots');
 const { sweepChunks, mergeSweep, logSweep } = require('./scanSweep');
 const { planRetirement, applyRetirement } = require('./pageRetire');
 const { chromeUpdate } = require('./boilerplate'); // LEO-141
+const { collapseStoredSpellings } = require('./urlCollapse'); // LEO-164
 
 const MAX_SNAPSHOTS_PER_DOMAIN = 10;
 
@@ -370,6 +371,14 @@ async function persistRescrapeResult({ domain, result, io = null }) {
   // here keeps whatever it already had: "the fetch failed" and "the page is now
   // empty" must never be persisted the same way.
   const failedUrlSet = new Set(failedUrls.map((f) => f.url));
+
+  // Before ANY read or write below (LEO-164). Every match in this function is an
+  // exact { domain, url }, and the URLs in `result` are canonical since LEO-137 —
+  // so a row written under an older spelling is invisible to all of them: the
+  // upsert mints a duplicate beside it, the unchangedUrls updateMany misses it,
+  // and the snapshot archives the wrong rows. Renaming the stored spellings to
+  // the one THIS crawl used makes every match below hit the row it means.
+  await collapseStoredSpellings(domain, result.canonOrigin);
 
   const hasNormalChanges = embeddedChunks.length > 0;
   const hasThinChanges   = thinGroupChunks.length > 0;

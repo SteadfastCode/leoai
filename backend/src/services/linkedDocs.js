@@ -63,6 +63,7 @@ const crypto = require('crypto');
 const pdfParse = require('pdf-parse/lib/pdf-parse.js');
 const { embedTexts } = require('./embeddings');
 const { LEO_USER_AGENT } = require('./robots');
+const { urlKey } = require('./canonicalUrl'); // LEO-164 — one page key, not three copies
 
 const MAX_DOC_BYTES = 10 * 1024 * 1024; // 10 MB — a brochure, not a video
 const MAX_DOCS_PER_CRAWL = 20;
@@ -80,16 +81,12 @@ function debug(tier, message) {
   if (logTier() >= TIERS[tier]) console.log(`[LinkedDocs] ${message}`);
 }
 
-// Same key the crawl dedups pages by (scraper.js urlKey): hostname + pathname.
-// Stored ScrapedPage hashes are keyed this way, so `known` lookups must match.
-function docKey(urlStr) {
-  try {
-    const u = new URL(urlStr);
-    return u.hostname + u.pathname;
-  } catch {
-    return urlStr;
-  }
-}
+// THE key the crawl dedups pages by, imported rather than copied (LEO-164).
+// Stored ScrapedPage hashes are keyed this way, so `known` lookups must match —
+// and the copy this replaced normalised neither the www/bare pair nor the
+// trailing slash, so a document stored under one spelling of its URL was
+// re-fetched and re-embedded under the other.
+const docKey = urlKey;
 
 function hashContent(text) {
   return crypto.createHash('sha256').update(text).digest('hex');

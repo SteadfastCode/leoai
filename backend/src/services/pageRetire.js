@@ -59,6 +59,7 @@
 const Chunk = require('../models/Chunk');
 const ScrapedPage = require('../models/ScrapedPage');
 const { MAX_PAGES } = require('./crawlLimits');
+const { urlKey } = require('./canonicalUrl'); // LEO-164 — one page key, not three copies
 
 const { PRESERVED_SOURCES } = Chunk;
 
@@ -84,20 +85,16 @@ function debug(tier, message) {
   if (logTier() >= TIERS[tier]) console.log(`[PageRetire] ${message}`);
 }
 
-// Mirrors urlKey() in scraper.js: hostname + pathname. Deliberately NOT an exact
-// string match. LEO-137 made every newly stored URL canonical, but rows written
-// before it still carry whatever spelling was queued first — http for https, www
-// for bare — and those are the same page the crawl just read, not a dead one.
-// Matching on the crawl's own dedup key is what makes "the crawl did not reach
-// this page" mean the page, rather than a spelling of it.
-function pageKey(urlStr) {
-  try {
-    const u = new URL(urlStr);
-    return u.hostname + u.pathname;
-  } catch {
-    return String(urlStr ?? '');
-  }
-}
+// THE crawl's dedup key, imported rather than mirrored (LEO-164). Deliberately
+// NOT an exact string match. LEO-137 made every newly stored URL canonical, but
+// rows written before it still carry whatever spelling was queued first — http
+// for https, www for bare, with the trailing slash — and those are the same page
+// the crawl just read, not a dead one. Matching on the crawl's own dedup key is
+// what makes "the crawl did not reach this page" mean the page, rather than a
+// spelling of it; the local copy this replaced normalised neither the www/bare
+// pair nor the slash, so two spellings of one live page keyed apart and the
+// stored one looked unreachable.
+const pageKey = urlKey;
 
 function urlOf(entry) {
   return typeof entry === 'string' ? entry : entry?.url;

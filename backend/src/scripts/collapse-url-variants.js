@@ -162,7 +162,10 @@ async function collapsePages(domain, origin, apply) {
 }
 
 async function collapseChunks(domain, origin, apply) {
-  const rows = await Chunk.find({ domain }).lean();
+  // Projected, not the whole document (LEO-164): since this also runs inside the
+  // rescrape path it must not pull 512 floats of embedding per chunk into memory
+  // for a 500-page site. These five fields are every field the loop below reads.
+  const rows = await Chunk.find({ domain }, '_id url content sourceUrls source').lean();
   let rewritten = 0;
   let deleted = 0;
   const seen = new Map(); // `${url}\n${hash(content)}` → the chunk already kept
