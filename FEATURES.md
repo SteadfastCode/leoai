@@ -177,15 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-152) The document gate (.pdf pathname or a Google host) is applied only to the link URL, but httpGet f…**
-  Found by the grader of LEO-144 (medium, backend/src/services/linkedDocs.js:273). The document
-  gate (`.pdf` pathname or a Google host) is applied only to the link URL, but httpGet follows up
-  to 5 redirects with no re-validation of the final target: a crawled page's off-domain link to
-  `https://host/x.pdf` that 302s anywhere makes the backend GET an arbitrary URL — including
-  loopback, link-local (169.254.169.254) or private-network hosts — and any `text/*`/json body it
-  returns is chunked, embedded into the entity's KB and readable by anyone chatting with the
-  widget. This is the first code path that fetches hosts outside the entity's own domain, and
-  nothing in the module or in robots.js checks the resolved address.
 - [ ] **(LEO-153) The run-join gate only requires ONE line in a short-line run to carry a schedule signal, and WEEK…**
   Found by the grader of LEO-143 (medium, backend/src/services/scheduleLines.js:167). The run-join
   gate only requires ONE line in a short-line run to carry a schedule signal, and
@@ -892,6 +883,15 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-152) The document gate (.pdf pathname or a Google host) is applied only to the link URL, but httpGet f…** (routine 2026-12-05, 06b2af7)
+  Found by the grader of LEO-144 (medium, backend/src/services/linkedDocs.js:273). The document
+  gate (`.pdf` pathname or a Google host) is applied only to the link URL, but httpGet follows up
+  to 5 redirects with no re-validation of the final target: a crawled page's off-domain link to
+  `https://host/x.pdf` that 302s anywhere makes the backend GET an arbitrary URL — including
+  loopback, link-local (169.254.169.254) or private-network hosts — and any `text/*`/json body it
+  returns is chunked, embedded into the entity's KB and readable by anyone chatting with the
+  widget. This is the first code path that fetches hosts outside the entity's own domain, and
+  nothing in the module or in robots.js checks the resolved address.
 - [x] **(LEO-151) attempted is incremented inside navigate(), but failures are recorded by the caller's noteFallbac…** (routine 2026-12-05, bb35340)
   Found by the grader of LEO-146 (medium, backend/src/services/puppeteerNav.js:254). `attempted`
   is incremented inside navigate(), but failures are recorded by the caller's noteFallback, so any

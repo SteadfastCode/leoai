@@ -76,7 +76,7 @@
     "LEO-152": {
       "order": 5,
       "title": "The document gate (.pdf pathname or a Google host) is applied only to the link URL, but httpGet f…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-152",
