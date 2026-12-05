@@ -747,6 +747,14 @@ function buildGroupChunks(groupUrl, pages, cs = {}) {
       sectionH2: null,
       label,
       sourceUrls: buf.map(c => c.url),
+      // LEO-166 — exempt from crawlFilter's MIN_CHUNK_BODY floor. Grouping
+      // exists BECAUSE these pages are too thin to stand alone, and chunkBody()
+      // discounts every card's own '[Source: …]' line, so a group of one staff
+      // card measures '[H1] Bob Lee bob@gbc.org' — 25 chars against a floor of
+      // 40 — and the near-empty drop deleted the page grouping was added to
+      // save (LEO-083). A group whose cards rendered no text at all still has
+      // an empty body and is still dropped; see dropNearEmptyChunks.
+      minBodyExempt: true,
     });
     buf = [];
     bufLen = 0;
