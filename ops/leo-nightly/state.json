@@ -76,7 +76,7 @@
     "LEO-159": {
       "order": 5,
       "title": "The new sweep-verdict pass treats the synthetic group URL as a swept page, so it writes/blanks sc…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-159",
