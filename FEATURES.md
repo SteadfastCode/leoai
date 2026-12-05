@@ -177,17 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-170) Every detected fingerprint is stripped from every page, but the preserved copy is capped: buildSi…**
-  Found by the grader of LEO-141 (medium, backend/src/services/boilerplate.js:164). Every detected
-  fingerprint is stripped from every page, but the preserved copy is capped: buildSiteWideContent
-  ranks by infoScore and keeps only MAX_BLOCKS=25 blocks under MAX_CHUNK_LEN=1700, so any block
-  beyond the cap is removed from all chunks and stored nowhere — contradicting the header's 'a
-  stripped block is never destroyed'. This bites hardest on exactly the text the old rule
-  protected: eligible() has no upper length bound, so repeated prose over BOILERPLATE_MAX (a
-  mission statement or long footer blurb that previously always passed dedup) is now stripped
-  site-wide and, having an infoScore of 0, is the first thing the length budget drops. The same
-  loop also admits a single oversized first block unconditionally (the `&& kept.length > 0`
-  guard), so the 'stays a chunk, not a page dump' cap is not actually enforced for one block.
 - [ ] **(LEO-160) The new comment claims "Cases A, B and C still exercise the absorption path", but C is false: C's…**
   Found by the grader of LEO-147 (medium, backend/test/chunk-trailing-merge.test.js:136). The new
   comment claims "Cases A, B and C still exercise the absorption path", but C is false: C's
@@ -1013,6 +1002,17 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-170) Every detected fingerprint is stripped from every page, but the preserved copy is capped: buildSi…** (routine 2026-12-04, 7e6e14f)
+  Found by the grader of LEO-141 (medium, backend/src/services/boilerplate.js:164). Every detected
+  fingerprint is stripped from every page, but the preserved copy is capped: buildSiteWideContent
+  ranks by infoScore and keeps only MAX_BLOCKS=25 blocks under MAX_CHUNK_LEN=1700, so any block
+  beyond the cap is removed from all chunks and stored nowhere — contradicting the header's 'a
+  stripped block is never destroyed'. This bites hardest on exactly the text the old rule
+  protected: eligible() has no upper length bound, so repeated prose over BOILERPLATE_MAX (a
+  mission statement or long footer blurb that previously always passed dedup) is now stripped
+  site-wide and, having an infoScore of 0, is the first thing the length budget drops. The same
+  loop also admits a single oversized first block unconditionally (the `&& kept.length > 0`
+  guard), so the 'stays a chunk, not a page dump' cap is not actually enforced for one block.
 - [x] **(LEO-169) Stripping only happens when a page is re-chunked, but a smart rescrape re-embeds only changed, pr…** (routine 2026-12-04, fcaa595)
   Found by the grader of LEO-141 (medium, backend/src/services/boilerplate.js:36). Stripping only
   happens when a page is re-chunked, but a smart rescrape re-embeds only changed, priority or
