@@ -183,6 +183,60 @@ test('a colliding group URL still credits its member pages on their own rows', a
   assert.deepEqual(member.scanRules, [], 'the sweep still reaches a colliding group\'s members');
 });
 
+// LEO-163 — the collision guard above skips only group urls that appear in
+// pageHashUpdates, i.e. pages this run rewrote. A colliding page the run left
+// UNCHANGED is absent from that list, so its url still reached the thin loop's
+// full replace, which deletes everything at the url except the group chunks it
+// just inserted. The page's own chunks went, its contentHash did not — so the
+// next rescrape read the page as unchanged and never re-embedded it. '/' is not
+// a high-priority path, so an unchanged home page is the normal case.
+const COLLIDING_UNCHANGED = {
+  embeddedChunks: [],
+  thinGroupChunks: [
+    chunk(ROOT, 'thin cards packed under the root', 'scraped', { sourceUrls: [`https://${DOMAIN}/cart`, `https://${DOMAIN}/thanks`] }),
+  ],
+  thinGroupUrls: [ROOT],
+  changedUrls: [],
+  unchangedUrls: [ROOT],
+  pageHashUpdates: [],
+};
+
+test('a group URL equal to an UNCHANGED page URL keeps that page\'s chunks', async () => {
+  await Chunk.insertMany([
+    chunk(ROOT, 'home page body', 'scraped', { chunkIndex: 0, sourceUrls: [ROOT] }),
+    chunk(ROOT, 'home page body 2', 'scraped', { chunkIndex: 1, sourceUrls: [ROOT] }),
+    // Written before sourceUrls existed: unattributable, so it is kept, not guessed at.
+    chunk(ROOT, 'legacy home body, no sourceUrls'),
+    // The previous run's group chunk at the same url — this IS the group's to replace.
+    chunk(ROOT, 'stale group cards', 'scraped', { sourceUrls: [`https://${DOMAIN}/cart`] }),
+    ...Chunk.PRESERVED_SOURCES.map((s) => chunk(ROOT, `preserved ${s}`, s)),
+  ]);
+  await ScrapedPage.create({ domain: DOMAIN, url: ROOT, contentHash: 'same', chunkCount: 3 });
+
+  await persistRescrapeResult({ domain: DOMAIN, result: COLLIDING_UNCHANGED });
+
+  const scraped = await Chunk.find({ domain: DOMAIN, url: ROOT, source: 'scraped' }).lean();
+  assert.deepEqual(
+    scraped.map((c) => c.content).sort(),
+    ['home page body', 'home page body 2', 'legacy home body, no sourceUrls', 'thin cards packed under the root'],
+    'the page\'s own chunks must survive a group write for a page the run never rewrote, and the stale group chunk must not'
+  );
+
+  const survivors = await Chunk.find({ domain: DOMAIN, url: ROOT, source: { $ne: 'scraped' } }).lean();
+  assert.deepEqual(
+    survivors.map((c) => c.source).sort(),
+    [...Chunk.PRESERVED_SOURCES].sort(),
+    'a group write never touches a preserved source either'
+  );
+
+  const page = await ScrapedPage.findOne({ domain: DOMAIN, url: ROOT }).lean();
+  assert.equal(
+    page.contentHash,
+    'same',
+    'the unchanged page keeps its hash — which is only safe because it also kept its chunks'
+  );
+});
+
 test('a ScrapeSnapshot is written before the mutation, archiving the old chunks', async () => {
   await seed();
   const { snapshotId } = await persistRescrapeResult({ domain: DOMAIN, result: RESULT });
