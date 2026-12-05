@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-170) Every detected fingerprint is stripped from every page, but the preserved copy is capped: buildSi…**
+- [x] **(LEO-170) Every detected fingerprint is stripped from every page, but the preserved copy is capped: buildSi…**
   Found by the grader of LEO-141 (medium, backend/src/services/boilerplate.js:164). Every detected
   fingerprint is stripped from every page, but the preserved copy is capped: buildSiteWideContent
   ranks by infoScore and keeps only MAX_BLOCKS=25 blocks under MAX_CHUNK_LEN=1700, so any block
