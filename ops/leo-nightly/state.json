@@ -76,7 +76,7 @@
     "LEO-151": {
       "order": 5,
       "title": "attempted is incremented inside navigate(), but failures are recorded by the caller's noteFallbac…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-151",

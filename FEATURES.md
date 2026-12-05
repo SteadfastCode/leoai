@@ -177,15 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-151) attempted is incremented inside navigate(), but failures are recorded by the caller's noteFallbac…**
-  Found by the grader of LEO-146 (medium, backend/src/services/puppeteerNav.js:254). `attempted`
-  is incremented inside navigate(), but failures are recorded by the caller's noteFallback, so any
-  Pass 2 failure that happens before navigate — acquirePage/browser.newPage() rejecting or
-  setUserAgent throwing on a wedged Chromium, the most likely shape of a container-level Chromium
-  fault — bumps `failed` with `attempted` still 0; both the per-crawl log line (line 140, `if
-  (label && s.attempted)`) and the dashboard (pass2Summary.js:19, `attempted <= 0 → null`)
-  suppress the report in that case, reproducing exactly the silent-success the item set out to
-  eliminate.
 - [ ] **(LEO-152) The document gate (.pdf pathname or a Google host) is applied only to the link URL, but httpGet f…**
   Found by the grader of LEO-144 (medium, backend/src/services/linkedDocs.js:273). The document
   gate (`.pdf` pathname or a Google host) is applied only to the link URL, but httpGet follows up
@@ -901,6 +892,15 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-151) attempted is incremented inside navigate(), but failures are recorded by the caller's noteFallbac…** (routine 2026-12-05, bb35340)
+  Found by the grader of LEO-146 (medium, backend/src/services/puppeteerNav.js:254). `attempted`
+  is incremented inside navigate(), but failures are recorded by the caller's noteFallback, so any
+  Pass 2 failure that happens before navigate — acquirePage/browser.newPage() rejecting or
+  setUserAgent throwing on a wedged Chromium, the most likely shape of a container-level Chromium
+  fault — bumps `failed` with `attempted` still 0; both the per-crawl log line (line 140, `if
+  (label && s.attempted)`) and the dashboard (pass2Summary.js:19, `attempted <= 0 → null`)
+  suppress the report in that case, reproducing exactly the silent-success the item set out to
+  eliminate.
 - [x] **(LEO-150) LeoRefresh builds its own scrape_complete summary and omits puppeteer, and SUMMARY_KEYS in scrape…** (routine 2026-12-05, 35e99e5)
   Found by the grader of LEO-146 (medium, backend/src/services/leoRefresh.js:234). LeoRefresh
   builds its own scrape_complete summary and omits `puppeteer`, and `SUMMARY_KEYS` in
