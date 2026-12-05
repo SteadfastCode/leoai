@@ -35,6 +35,16 @@
 // what a changed link looks like from here. When a document IS fetched and its
 // text hashes to the stored hash, it is not re-embedded.
 //
+// A document the crawl deliberately did NOT re-read is still a document the
+// crawl SAW (LEO-161). Every classified document URL therefore goes into the
+// caller's `seen` set — before every skip below it, including the per-crawl cap
+// — which rescrapeSite reports as `linkedDocUrls` and dead-page retirement reads
+// as evidence of reach. Without it, a brochure whose dates never change appears
+// in no result list at all, counts as unreached two nights running, is retired
+// as a dead page, and is re-fetched and re-embedded on the third: a permanent
+// delete/re-embed cycle over content that was never gone, and two nights in
+// every three where the brochure's dates and prices are missing from the corpus.
+//
 // Nothing here may fail a crawl: every fetch, parse and embed is contained, and
 // a failure costs the document's chunks and nothing else.
 //
@@ -174,18 +184,28 @@ function classifyDocLink(href, pageUrl, baseDomain) {
  * @param {Map} into docUrl → doc, accumulated across the whole crawl
  * @param {Map|Set|null} known stored page keys (hostname+pathname); a document
  *   already in here is not fetched again. Pass null to fetch regardless.
+ * @param {Set|null} seen every document URL this crawl accounted for, fetched or
+ *   deliberately not — the crawl's evidence that the document is still linked,
+ *   so retirement cannot read a skipped document as a dead page (LEO-161)
  * @returns {Map} the same `into`, for convenience
  */
-function noteDocLinks(links, pageUrl, baseDomain, into, known = null) {
+function noteDocLinks(links, pageUrl, baseDomain, into, known = null, seen = null) {
   if (!(into instanceof Map)) return into;
+  const account = (docUrl) => { if (seen && typeof seen.add === 'function') seen.add(docUrl); };
   for (const href of Array.isArray(links) ? links : []) {
-    if (into.size >= MAX_DOCS_PER_CRAWL) {
-      debug('normal', `per-crawl cap reached (${MAX_DOCS_PER_CRAWL}) — source: link on ${pageUrl}, remaining links not classified`);
-      break;
-    }
     const doc = classifyDocLink(href, pageUrl, baseDomain);
     if (!doc) continue;
+    // Before every skip below, on purpose (LEO-161): each of them is a decision
+    // not to re-read a document the crawl has just seen linked from a live page,
+    // and none of them is evidence that the document is gone.
+    account(doc.docUrl);
     if (into.has(doc.docUrl)) continue;
+    if (into.size >= MAX_DOCS_PER_CRAWL) {
+      // Classification continues past the cap — it is a regex over hrefs, and
+      // stopping would leave the documents past it looking unreached.
+      debug('normal', `past the per-crawl cap (${MAX_DOCS_PER_CRAWL}) — source: link on ${pageUrl}, ${doc.docUrl} accounted for but not fetched`);
+      continue;
+    }
     if (known && typeof known.has === 'function' && known.has(docKey(doc.docUrl))) {
       debug('normal', `skipped ${doc.docUrl} — source: already a stored page and ${pageUrl} is unchanged`);
       continue;
@@ -361,6 +381,10 @@ async function embedLinkedDocs(docs, opts = {}) {
       const hash = hashContent(got.text);
       const priorHash = known && typeof known.get === 'function' ? known.get(docKey(doc.docUrl)) : undefined;
       if (priorHash && priorHash === hash) {
+        // Returns in neither `chunks` nor `pages`, so this document appears in no
+        // result list the crawl hands on. It is reported as reached anyway,
+        // through the `seen` set noteDocLinks filled when it classified the link
+        // (LEO-161) — otherwise retirement would delete it for not changing.
         debug('light', `unchanged ${doc.docUrl} — source: stored hash matches, not re-embedded`);
         continue;
       }

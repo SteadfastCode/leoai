@@ -688,6 +688,25 @@ test('a page the crawl has now missed twice is retired, chunks and row', async (
   assert.equal(await Chunk.countDocuments({ domain: DOMAIN, url: UNCHANGED }), 1);
 });
 
+// LEO-161 — a linked document (LEO-144) lives on a ScrapedPage row like any
+// other page, but it is reached through a LINK rather than through the crawl
+// queue, and it is deliberately not re-fetched while its linking page is
+// unchanged. Retirement therefore saw it as missed every single run.
+const BROCHURE = 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz01234/view';
+
+test('a linked document the crawl saw but did not re-fetch keeps its chunks and its row', async () => {
+  await seed();
+  await Chunk.insertMany([chunk(BROCHURE, 'Men\'s Retreat — March 6-8, 2026, $199', 'scraped', { sourceUrls: [BROCHURE, PAGE] })]);
+  await ScrapedPage.create({ domain: DOMAIN, url: BROCHURE, contentHash: 'doc-hash', chunkCount: 1, missedCrawls: 1 });
+
+  const out = await persistRescrapeResult({ domain: DOMAIN, result: deadResult({ linkedDocUrls: [BROCHURE] }) });
+
+  assert.equal(out.pagesRetired, 0, 'a document the crawl chose not to re-read is not a dead page');
+  assert.equal(await Chunk.countDocuments({ domain: DOMAIN, url: BROCHURE }), 1, 'the brochure\'s dates and prices stay in the corpus');
+  const row = await ScrapedPage.findOne({ domain: DOMAIN, url: BROCHURE }).lean();
+  assert.equal(row.missedCrawls, 0, 'and the miss counter the churn cycle ran on is cleared');
+});
+
 test('owner-authored chunks on a retired page survive it', async () => {
   await seedDead(1);
   await persistRescrapeResult({ domain: DOMAIN, result: deadResult() });

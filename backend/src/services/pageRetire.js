@@ -110,6 +110,16 @@ function urlOf(entry) {
 // a thin page folded into a group chunk and named only in its sourceUrls, a
 // synthetic group URL that is not a page at all, or robots-disallowed. Each of
 // those was reached. Only a page in none of them was not.
+//
+// linkedDocUrls is the same argument for a linked document (LEO-144/LEO-161).
+// A stored document is deliberately NOT re-fetched while its linking page is
+// unchanged, and a document that IS fetched and still hashes to the stored hash
+// is not re-embedded — so neither appears in any other list here. Neither is a
+// crawl of baseUrl able to reach an off-domain Drive or PDF url on its own, so
+// without this list the evidence could never arrive from anywhere: the document
+// took a miss every run, was retired on the second, and was re-fetched on the
+// third because its row was gone — deleting a live brochure's dates and prices
+// from the corpus two nights in every three, for ever.
 function reachedKeys(result = {}) {
   const reached = new Set();
   const add = (u) => { if (u) reached.add(pageKey(u)); };
@@ -119,6 +129,7 @@ function reachedKeys(result = {}) {
   for (const u of result.changedUrls || []) add(urlOf(u));
   for (const u of result.skippedUrls || []) add(urlOf(u));
   for (const u of result.thinGroupUrls || []) add(urlOf(u));
+  for (const u of result.linkedDocUrls || []) add(urlOf(u));
   for (const u of result.robotsDisallowed || []) add(urlOf(u));
   for (const f of result.failedUrls || []) add(urlOf(f));
   // A thin page is credited only inside the group chunk it was packed into, so
