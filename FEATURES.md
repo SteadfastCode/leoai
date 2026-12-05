@@ -177,18 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-153) The run-join gate only requires ONE line in a short-line run to carry a schedule signal, and WEEK…**
-  Found by the grader of LEO-143 (medium, backend/src/services/scheduleLines.js:167). The run-join
-  gate only requires ONE line in a short-line run to carry a schedule signal, and
-  WEEKDAY_RE/MONTH_RE match ordinary nav wording ('Sunday Services', 'May'). In the Puppeteer path
-  nav/header/footer are deliberately NOT removed (scraper.js:283-287) and innerText separates
-  sibling blocks with a single '\n' (scraper.js:310-314), so a menu run such as Home/About/Sunday
-  Services/Give/Events/Contact becomes one ~46-char paragraph that clears keepPara's 20-char floor
-  and enters chunks — chrome that was dropped before. This is exactly the failure the module
-  header claims the gate prevents ('Nav menus are runs of short lines too; none of them says 7:00
-  pm') and it breaks the item's 'nav and footer chrome stays excluded as it is today' requirement
-  for JS-rendered sites; no fixture exercises the single-newline innerText shape, only the cheerio
-  path where nav/footer are stripped.
 - [ ] **(LEO-154) const signupEmail = email.trim() sits OUTSIDE the try/catch, so a non-string email (e.g.**
   Found by the grader of LEO-108 (high, backend/src/routes/auth.js:109). `const signupEmail =
   email.trim()` sits OUTSIDE the try/catch, so a non-string `email` (e.g. `{"email": 42}` or
@@ -883,6 +871,18 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-153) The run-join gate only requires ONE line in a short-line run to carry a schedule signal, and WEEK…** (routine 2026-12-05, 273e6ce)
+  Found by the grader of LEO-143 (medium, backend/src/services/scheduleLines.js:167). The run-join
+  gate only requires ONE line in a short-line run to carry a schedule signal, and
+  WEEKDAY_RE/MONTH_RE match ordinary nav wording ('Sunday Services', 'May'). In the Puppeteer path
+  nav/header/footer are deliberately NOT removed (scraper.js:283-287) and innerText separates
+  sibling blocks with a single '\n' (scraper.js:310-314), so a menu run such as Home/About/Sunday
+  Services/Give/Events/Contact becomes one ~46-char paragraph that clears keepPara's 20-char floor
+  and enters chunks — chrome that was dropped before. This is exactly the failure the module
+  header claims the gate prevents ('Nav menus are runs of short lines too; none of them says 7:00
+  pm') and it breaks the item's 'nav and footer chrome stays excluded as it is today' requirement
+  for JS-rendered sites; no fixture exercises the single-newline innerText shape, only the cheerio
+  path where nav/footer are stripped.
 - [x] **(LEO-152) The document gate (.pdf pathname or a Google host) is applied only to the link URL, but httpGet f…** (routine 2026-12-05, 06b2af7)
   Found by the grader of LEO-144 (medium, backend/src/services/linkedDocs.js:273). The document
   gate (`.pdf` pathname or a Google host) is applied only to the link URL, but httpGet follows up

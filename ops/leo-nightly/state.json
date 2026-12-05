@@ -76,7 +76,7 @@
     "LEO-153": {
       "order": 5,
       "title": "The run-join gate only requires ONE line in a short-line run to carry a schedule signal, and WEEK…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-153",
