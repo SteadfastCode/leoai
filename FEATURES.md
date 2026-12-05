@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-154) const signupEmail = email.trim() sits OUTSIDE the try/catch, so a non-string email (e.g.**
+- [x] **(LEO-154) const signupEmail = email.trim() sits OUTSIDE the try/catch, so a non-string email (e.g.**
   Found by the grader of LEO-108 (high, backend/src/routes/auth.js:109). `const signupEmail =
   email.trim()` sits OUTSIDE the try/catch, so a non-string `email` (e.g. `{"email": 42}` or
   `["a@b.c"]` — the required-field check only tests truthiness) throws TypeError inside an async
