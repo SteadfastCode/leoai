@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-150) LeoRefresh builds its own scrape_complete summary and omits puppeteer, and SUMMARY_KEYS in scrape…**
+- [x] **(LEO-150) LeoRefresh builds its own scrape_complete summary and omits puppeteer, and SUMMARY_KEYS in scrape…**
   Found by the grader of LEO-146 (medium, backend/src/services/leoRefresh.js:234). LeoRefresh
   builds its own scrape_complete summary and omits `puppeteer`, and `SUMMARY_KEYS` in
   scrapePersist.js:160 / the lastScrape sub-schema don't carry it either, so the Pass 2 tally
