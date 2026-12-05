@@ -1060,6 +1060,7 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
   const robotsDisallowed = []; // URLs robots.txt disallows — shaped in scrapePersist (LEO-071)
   const baseDomain = new URL(baseUrl).hostname;
   const docLinks = new Map(); // off-domain documents linked from a crawled page (LEO-144)
+  const docSeen = new Set();  // every document URL this crawl saw linked, fetched or not (LEO-161)
 
   let pass1Filters = { exclude: [], include: [] };
   try {
@@ -1133,7 +1134,7 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
             });
           }
 
-          noteDocLinks(links, url, baseDomain, docLinks, docKnown);
+          noteDocLinks(links, url, baseDomain, docLinks, docKnown, docSeen);
           for (const link of links) {
             try {
               const resolved = canonicalUrl(crawlableUrl(new URL(link, url).href), canonOrigin);
@@ -1221,6 +1222,9 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
     changedUrls:    [...changedPages.map(p => p.url), ...docResult.pages.map(p => p.url)],
     thinGroupUrls,
     unchangedUrls,
+    // Every document this crawl saw linked, including the ones it deliberately
+    // did not re-read: pageRetire's only evidence that they are still live (LEO-161).
+    linkedDocUrls: [...docSeen],
     // pageHashUpdates covers ALL changed pages (normal + thin) for ScrapedPage record updates
     pageHashUpdates: allPageData
       .filter(p => p.contentChanged || p.staleRefresh || p.chromeStale || (isPriorityUrl(p.url) && p.text.length >= THIN_PAGE_THRESHOLD))

@@ -162,6 +162,7 @@ test('every kind of evidence in a result counts as reached', () => {
     changedUrls: [u('/changed')],
     skippedUrls: [u('/embed-failed')],
     thinGroupUrls: [u('/staff')],
+    linkedDocUrls: ['https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz01234/view'],
     robotsDisallowed: [u('/disallowed')],
     failedUrls: [{ url: u('/timed-out'), reason: 'fetch_error', status: null }],
     embeddedChunks: [{ url: u('/changed'), sourceUrls: [u('/changed')] }],
@@ -170,7 +171,41 @@ test('every kind of evidence in a result counts as reached', () => {
   for (const p of ['/changed', '/same', '/embed-failed', '/staff', '/disallowed', '/timed-out', '/staff/ann', '/staff/bob']) {
     assert.ok(keys.has(pageKey(u(p))), `${p} must count as reached`);
   }
+  assert.ok(keys.has('drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz01234/view'), 'a linked document must count as reached');
   assert.ok(!keys.has(pageKey(u('/never-mentioned'))));
+});
+
+// LEO-161 — a stored linked document (LEO-144) is read in NO result list when
+// the crawl deliberately did not re-fetch it, and the rescrape queue is seeded
+// with baseUrl alone so an off-domain Drive or PDF url can never be crawled
+// either. linkedDocUrls is the crawl's only way to say it saw the link.
+const BROCHURE_DOC = 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz01234/view';
+
+test('a linked document the crawl saw but did not re-fetch is never retired', () => {
+  const storedPages = [...stored(LIVE), { url: BROCHURE_DOC, missedCrawls: MAX_MISSES - 1 }];
+
+  // What it did before: the brochure is retired on its second unchanged night,
+  // and re-fetched on the third because its row is gone — permanent churn.
+  const unreported = planRetirement({ storedPages, result: reaching(LIVE), domain: DOMAIN });
+  assert.deepEqual(unreported.retire.map((r) => r.url), [BROCHURE_DOC]);
+
+  const plan = planRetirement({
+    storedPages,
+    result: { ...reaching(LIVE), linkedDocUrls: [BROCHURE_DOC] },
+    domain: DOMAIN,
+  });
+  assert.deepEqual(plan.retire, [], 'the link was still on a live page, so the document is not gone');
+  assert.deepEqual(plan.reset, [BROCHURE_DOC], 'and its miss counter is cleared');
+});
+
+test('a document no page links any more is still retired', () => {
+  const plan = planRetirement({
+    storedPages: [...stored(LIVE), { url: BROCHURE_DOC, missedCrawls: MAX_MISSES - 1 }],
+    result: { ...reaching(LIVE), linkedDocUrls: ['https://cdn.example.org/files/other.pdf'] },
+    domain: DOMAIN,
+  });
+  assert.deepEqual(plan.retire.map((r) => r.url), [BROCHURE_DOC], 'the page that linked it stopped linking it');
+  assert.equal(plan.retire[0].reason, 'unreached');
 });
 
 test('a thin page named only inside a group chunk is never retired for it', () => {

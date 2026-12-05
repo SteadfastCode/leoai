@@ -148,6 +148,37 @@ test('the per-crawl document cap holds', () => {
   assert.equal(docs.size, MAX_DOCS_PER_CRAWL);
 });
 
+// LEO-161 — "not fetched" and "not there any more" are different things, and
+// dead-page retirement can only tell them apart if the crawl says so.
+test('a document the crawl deliberately did not re-fetch is still accounted for', () => {
+  const docUrl = `https://drive.google.com/file/d/${DRIVE_ID}/view`;
+  const known = new Map([[`drive.google.com/file/d/${DRIVE_ID}/view`, 'stored-hash']]);
+  const docs = new Map();
+  const seen = new Set();
+
+  noteDocLinks([docUrl, '/camps/'], PAGE, SITE, docs, known, seen);
+  assert.equal(docs.size, 0, 'an unchanged linking page re-fetches nothing');
+  assert.deepEqual([...seen], [docUrl], 'but the crawl did see the link on a live page');
+
+  // The same link turning up a second time is accounted for both times over.
+  const docs2 = new Map();
+  const seen2 = new Set();
+  noteDocLinks([docUrl], PAGE, SITE, docs2, null, seen2);
+  noteDocLinks([docUrl], 'https://campcalvary.com/camps/', SITE, docs2, null, seen2);
+  assert.equal(docs2.size, 1);
+  assert.deepEqual([...seen2], [docUrl]);
+});
+
+test('documents past the per-crawl cap are accounted for too', () => {
+  const docs = new Map();
+  const seen = new Set();
+  const links = [];
+  for (let i = 0; i < MAX_DOCS_PER_CRAWL + 7; i++) links.push(`https://cdn.example.org/f/doc-${i}.pdf`);
+  noteDocLinks(links, PAGE, SITE, docs, null, seen);
+  assert.equal(docs.size, MAX_DOCS_PER_CRAWL, 'the cap still holds');
+  assert.equal(seen.size, MAX_DOCS_PER_CRAWL + 7, 'and the cap is not read as a dead document either');
+});
+
 // ── Fetching ───────────────────────────────────────────────────────────────
 
 const pdfBuffer = (body = 'x') => Buffer.concat([Buffer.from('%PDF-1.4\n', 'latin1'), Buffer.from(body)]);
