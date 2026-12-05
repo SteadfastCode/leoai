@@ -22,6 +22,11 @@
 //   * robots.txt is NOT consulted for the hop. These are documents an owner
 //     published on their own page and asked Leo to answer from, fetched at most
 //     20 times per crawl — not a crawl of a stranger's host.
+//   * Public hosts only (LEO-152). The link decides WHAT we fetch, but it does
+//     not decide WHERE: outboundGuard refuses a host that resolves to loopback,
+//     link-local (cloud metadata), or a private network, and re-checks every
+//     redirect hop. Before it, a `.pdf` link that 302'd to 169.254.169.254 made
+//     the backend GET that and embed the answer into the entity's KB.
 //
 // A document's chunks keep the DOCUMENT url as chunk.url and list the LINKING
 // page in sourceUrls, so retrieval can cite both ("the brochure linked from
@@ -58,12 +63,12 @@
 //
 // Unit-tested in backend/test/linked-docs.test.js.
 
-const axios = require('axios');
 const crypto = require('crypto');
 const pdfParse = require('pdf-parse/lib/pdf-parse.js');
 const { embedTexts } = require('./embeddings');
 const { LEO_USER_AGENT } = require('./robots');
 const { urlKey } = require('./canonicalUrl'); // LEO-164 — one page key, not three copies
+const { safeGet, blockedHostName, isBlockedError, blockedReason } = require('./outboundGuard'); // LEO-152
 
 const MAX_DOC_BYTES = 10 * 1024 * 1024; // 10 MB — a brochure, not a video
 const MAX_DOCS_PER_CRAWL = 20;
@@ -127,6 +132,14 @@ function classifyDocLink(href, pageUrl, baseDomain) {
     return null;
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  // A link straight at an internal address is not a document (LEO-152). Refused
+  // here as well as at fetch time so it never enters the docs map, the `seen`
+  // set or a ScrapedPage row.
+  const internal = blockedHostName(u.hostname);
+  if (internal) {
+    debug('verbose', `rejected ${u.href} — host is not publicly reachable (${internal})`);
+    return null;
+  }
 
   const host = u.hostname.toLowerCase().replace(/^www\./, '');
   const base = String(baseDomain || '').toLowerCase().replace(/^www\./, '');
@@ -281,15 +294,17 @@ function isPdfBuffer(buf) {
   return buf.slice(0, 5).toString('latin1') === '%PDF-';
 }
 
-async function httpGet(url) {
-  return axios.get(url, {
+// Redirects are followed by the guard, one hop at a time, so the host of every
+// hop is resolved and checked — not just the host of the link (LEO-152). Hence
+// no `maxRedirects` here: safeGet owns it.
+async function httpGet(url, deps = {}) {
+  return safeGet(url, {
     timeout: DOC_TIMEOUT_MS,
     responseType: 'arraybuffer',
     maxContentLength: MAX_DOC_BYTES,
     maxBodyLength: MAX_DOC_BYTES,
-    maxRedirects: 5,
     headers: { 'Accept-Encoding': 'identity', 'User-Agent': LEO_USER_AGENT },
-  });
+  }, deps);
 }
 
 /**
@@ -339,6 +354,7 @@ async function fetchLinkedDoc(doc, deps = {}) {
 
     return { skip: `unsupported_type:${type || 'unknown'}` };
   } catch (err) {
+    if (isBlockedError(err)) return { skip: `blocked:${blockedReason(err)}` };
     if (/maxContentLength|maxBodyLength/i.test(String(err?.message || ''))) return { skip: 'too_large' };
     const status = err?.response?.status;
     return { skip: status ? `http_${status}` : `fetch_error:${err?.code || err?.message || 'unknown'}` };
@@ -420,6 +436,7 @@ async function embedLinkedDocs(docs, opts = {}) {
 
 module.exports = {
   classifyDocLink,
+  httpGet,
   noteDocLinks,
   fetchLinkedDoc,
   embedLinkedDocs,
