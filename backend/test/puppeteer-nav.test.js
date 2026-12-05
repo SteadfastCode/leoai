@@ -42,7 +42,7 @@ let launchImpl = async () => { throw new Error('no launch stub installed'); };
 stubModule(require.resolve('puppeteer'), { launch: (...a) => launchImpl(...a) });
 
 const nav = require('../src/services/puppeteerNav');
-const { navigate, noteFallback, puppeteerSummary, acquirePage, releasePage, LAUNCH_ARGS } = nav;
+const { navigate, noteFallback, puppeteerSummary, summaryLine, acquirePage, releasePage, LAUNCH_ARGS } = nav;
 
 // Keep the suite fast and deterministic: no settle wait, short nav timeout.
 process.env.PUPPETEER_SETTLE_MS = '0';
@@ -300,6 +300,82 @@ test('a crawl whose Pass 2 salvage is thin keeps the plain-HTML chunks', async (
     const all = result.chunks.map(c => c.content).join('\n');
     assert.match(all, /Sunday service at 9am/);
     assert.doesNotMatch(all, /We use cookies/);
+  } finally {
+    await new Promise(r => server.close(r));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// LEO-151 — a Pass 2 failure that happens BEFORE navigate() still has to count
+// as an attempt.
+//
+// The bug these guard: `attempted` was bumped inside navigate() while failures
+// are recorded by the CALLER, so a fault before navigation — newPage() or
+// setUserAgent() rejecting on a wedged Chromium, which is what a container-level
+// Chromium fault actually looks like — left attempted 0 with failed climbing.
+// Every reader gates on attempted > 0 (the per-crawl line, the stored line in
+// scrapePersist, pass2Stats in the dashboard), so the report disappeared in
+// precisely the case it exists to show.
+// ---------------------------------------------------------------------------
+
+test('a failure before navigation still counts as an attempt', () => {
+  const browser = fakeBrowser();
+  // No navigate() call at all: this is acquirePage/setUserAgent having thrown.
+  noteFallback(browser, 'https://example.com/wedged', new Error('Target closed'), 1500);
+  const s = puppeteerSummary(browser);
+  assert.deepEqual([s.attempted, s.rendered, s.salvaged, s.failed], [1, 0, 0, 1]);
+  assert.deepEqual(s.failures, [{ url: 'https://example.com/wedged', reason: 'Target closed' }]);
+  // And the line every reader gates on is no longer suppressed.
+  assert.match(summaryLine(s), /1 pages needed JS rendering — 0 rendered, 1 fell back to plain HTML/);
+});
+
+test('every page that fails before navigation is counted, not just the first', () => {
+  const browser = fakeBrowser();
+  for (const path of ['/a', '/b', '/c']) {
+    noteFallback(browser, `https://example.com${path}`, new Error('Target closed'), 100);
+  }
+  const s = puppeteerSummary(browser);
+  assert.deepEqual([s.attempted, s.rendered, s.failed], [3, 0, 3]);
+});
+
+test('a failure after navigation does not count the same page twice', async () => {
+  const browser = fakeBrowser();
+  const page = fakePage({ bodyText: '', gotoError: TIMEOUT_MSG });
+  await assert.rejects(() => navigate(page, 'https://example.com/once', { browser }), /nothing to salvage/);
+  noteFallback(browser, 'https://example.com/once', new Error(TIMEOUT_MSG), 900);
+  const s = puppeteerSummary(browser);
+  assert.deepEqual([s.attempted, s.rendered, s.salvaged, s.failed], [1, 0, 0, 1]);
+});
+
+test('a crawl on a Chromium that cannot even open a page reports it instead of reading clean', async () => {
+  const filler = 'Hours and directions. ' + 'Plain HTML content that cheerio reads fine — '.repeat(14) + 'End.';
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    // No <h1>, so Pass 2 fires for every page.
+    res.end(`<html><body><p>${filler} ${req.url}</p><a href="/two">two</a></body></html>`);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}/`;
+
+  // The browser launches but newPage() rejects — navigate() is never reached,
+  // which is the shape that used to report attempted 0 and hide the whole line.
+  launchImpl = async () => ({
+    async version() { return 'HeadlessChrome/stub'; },
+    async newPage() { throw new Error('Target closed'); },
+    async close() {},
+  });
+  delete require.cache[require.resolve('../src/services/scraper')];
+  const { scrapeSite } = require('../src/services/scraper');
+
+  try {
+    const result = await scrapeSite(baseUrl, { domain: 'prenav.test' });
+    assert.ok(result.puppeteer.attempted >= 1, 'the pages that needed rendering were counted as attempts');
+    assert.equal(result.puppeteer.rendered, 0);
+    assert.equal(result.puppeteer.salvaged, 0);
+    assert.equal(result.puppeteer.failed, result.puppeteer.attempted);
+    assert.match(result.puppeteer.failures[0].reason, /Target closed/);
+    // Nothing about this may fail the crawl: plain HTML is still what got chunked.
+    assert.ok(result.chunks.length >= 1, 'plain-HTML chunks were still produced');
   } finally {
     await new Promise(r => server.close(r));
   }
