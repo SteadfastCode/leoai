@@ -828,3 +828,114 @@ test('a page that produced no chunks because its FETCH came back empty keeps the
     'an empty render is a failed read, not an emptied page — the old chunks stand'
   );
 });
+
+// ── The clear has to be REACHABLE on a run that changed nothing else (LEO-162) ──
+//
+// Found by the grader of LEO-138. The clear above lives inside the loop over
+// pageHashUpdates, and that loop used to be gated on `hasNormalChanges ||
+// hasThinChanges` — the two chunk sets. A rescrape whose ONLY change is a page
+// that now yields zero chunks has nothing in either set, so the loop never ran:
+// the page kept its stale chunks AND its old contentHash, which meant the next
+// run saw no change at all and never listed the page again. The gap could not
+// heal itself; it recurred every night until somebody ran a full scrape.
+
+test('a rescrape whose only change is a page that went empty still clears it', async () => {
+  await seed();
+  // Nothing in either chunk set — the page's text is gone, and no sibling
+  // changed, so no group was rebuilt either.
+  const result = {
+    embeddedChunks: [], thinGroupChunks: [], thinGroupUrls: [],
+    changedUrls: [PAGE], unchangedUrls: [UNCHANGED],
+    pageHashUpdates: [
+      { url: PAGE, hash: 'now-empty', priority: 'normal', usedPuppeteer: false, contentChanged: true },
+    ],
+  };
+  await persistRescrapeResult({ domain: DOMAIN, result });
+
+  assert.equal(
+    await Chunk.countDocuments({ domain: DOMAIN, url: PAGE, source: 'scraped' }),
+    0,
+    'the page no longer says this, so the corpus must not either'
+  );
+  const page = await ScrapedPage.findOne({ domain: DOMAIN, url: PAGE }).lean();
+  assert.equal(
+    page.contentHash,
+    'now-empty',
+    'and the hash must advance, or the next run re-detects the same change for ever'
+  );
+  assert.ok(page.lastScrapedAt instanceof Date, 'the run looked at the page, so say so');
+});
+
+test('clearing the only changed page still spares owner-authored chunks', async () => {
+  await seed();
+  await persistRescrapeResult({
+    domain: DOMAIN,
+    result: {
+      embeddedChunks: [], thinGroupChunks: [], thinGroupUrls: [],
+      changedUrls: [PAGE], unchangedUrls: [UNCHANGED],
+      pageHashUpdates: [{ url: PAGE, hash: 'now-empty', priority: 'normal', usedPuppeteer: false, contentChanged: true }],
+    },
+  });
+
+  assert.equal(await Chunk.countDocuments({ domain: DOMAIN, url: PAGE, source: 'scraped' }), 0, 'precondition: the clear ran');
+  const survivors = await Chunk.find({ domain: DOMAIN, url: PAGE, source: { $ne: 'scraped' } }).lean();
+  assert.deepEqual(
+    survivors.map((c) => c.source).sort(),
+    [...Chunk.PRESERVED_SOURCES].sort(),
+    'every preserved source must still be present'
+  );
+  assert.equal(await Chunk.countDocuments({ domain: DOMAIN, url: UNCHANGED }), 1, 'and the pages it did not touch are untouched');
+});
+
+test('the chunks such a run deletes are archived, even though changedUrls is empty', async () => {
+  await seed();
+  // A page that went THIN: rescrapeSite reports thin pages in pageHashUpdates
+  // only — changedUrls is the non-thin set — and this run's group chunk came back
+  // empty, so neither chunk set names the page either. Without the URL in the
+  // snapshot this would be the run's one deletion with no restore path.
+  const { snapshotId } = await persistRescrapeResult({
+    domain: DOMAIN,
+    result: {
+      embeddedChunks: [], thinGroupChunks: [], thinGroupUrls: [],
+      changedUrls: [], unchangedUrls: [UNCHANGED],
+      pageHashUpdates: [{ url: PAGE, hash: 'went-thin', priority: 'normal', usedPuppeteer: false, contentChanged: true }],
+    },
+  });
+
+  assert.ok(snapshotId, 'a run that deletes chunks must take a snapshot');
+  const archived = await ArchivedChunk.find({ snapshotId }).lean();
+  assert.deepEqual(
+    archived.filter((c) => c.url === PAGE && c.source === 'scraped').map((c) => c.content).sort(),
+    ['old scraped body', 'second old scraped body'],
+    'both cleared chunks must be restorable'
+  );
+  assert.equal(await Chunk.countDocuments({ domain: DOMAIN, url: PAGE, source: 'scraped' }), 0);
+  const snapshot = await ScrapeSnapshot.findById(snapshotId).lean();
+  assert.ok(snapshot.affectedUrls.includes(PAGE));
+});
+
+test('a run whose only changed pages all failed to embed keeps their chunks and hashes', async () => {
+  await seed();
+  // The LEO-019 case, now that the loop is reachable: both chunk sets are empty
+  // because every embed failed, so the loop runs and must take the skippedUrls
+  // branch for the page rather than reading "no chunks" as "the page went empty".
+  const before = await ScrapedPage.findOne({ domain: DOMAIN, url: PAGE }).lean();
+  await persistRescrapeResult({
+    domain: DOMAIN,
+    result: {
+      embeddedChunks: [], thinGroupChunks: [], thinGroupUrls: [],
+      changedUrls: [PAGE], unchangedUrls: [UNCHANGED], skippedUrls: [PAGE],
+      pageHashUpdates: [{ url: PAGE, hash: 'new', priority: 'normal', usedPuppeteer: false, contentChanged: true }],
+    },
+  });
+
+  const scraped = await Chunk.find({ domain: DOMAIN, url: PAGE, source: 'scraped' }).lean();
+  assert.deepEqual(
+    scraped.map((c) => c.content).sort(),
+    ['old scraped body', 'second old scraped body'],
+    'an embedding failure is not an emptied page — the old chunks stand'
+  );
+  const page = await ScrapedPage.findOne({ domain: DOMAIN, url: PAGE }).lean();
+  assert.equal(page.contentHash, 'old', 'and the hash must NOT advance, so the next run retries');
+  assert.equal(page.chunkCount, before.chunkCount, 'nor may the count be written back as zero');
+});
