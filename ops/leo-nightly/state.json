@@ -76,7 +76,7 @@
     "LEO-163": {
       "order": 5,
       "title": "The new group/page URL collision guard only skips group URLs that appear in pageHashUpdates, i.e.",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-163",

@@ -177,17 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-163) The new group/page URL collision guard only skips group URLs that appear in pageHashUpdates, i.e.**
-  Found by the grader of LEO-137 (high, backend/src/services/scrapePersist.js:425). The new
-  group/page URL collision guard only skips group URLs that appear in pageHashUpdates, i.e. pages
-  that changed (or were embed-skipped) this run. A thin group URL now equals the canonical URL of
-  a real page (the root group equals the home page; '/staff' group equals the '/staff' listing
-  page), and when that page is UNCHANGED it is absent from pageHashUpdates, so the thin loop still
-  calls replaceChunksForUrl(domain, groupUrl, groupChunks), which deletes every non-preserved
-  chunk at that URL except the group chunk it just inserted. The page's own chunks are destroyed,
-  and because its contentHash was never bumped the next rescrape reports it unchanged and never
-  re-embeds it. '/' is not in HIGH_PRIORITY_PATTERNS, so an unchanged home page is the normal
-  case. The added test only covers the changed-page variant.
 - [ ] **(LEO-164) rescrapeSite now canonicalises its start URL and every enqueued link, but storedHashMap (and vari…**
   Found by the grader of LEO-137 (high, backend/src/services/scraper.js:1035). rescrapeSite now
   canonicalises its start URL and every enqueued link, but storedHashMap (and
@@ -974,6 +963,17 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-163) The new group/page URL collision guard only skips group URLs that appear in pageHashUpdates, i.e.** (routine 2026-12-05, 6fa1174)
+  Found by the grader of LEO-137 (high, backend/src/services/scrapePersist.js:425). The new
+  group/page URL collision guard only skips group URLs that appear in pageHashUpdates, i.e. pages
+  that changed (or were embed-skipped) this run. A thin group URL now equals the canonical URL of
+  a real page (the root group equals the home page; '/staff' group equals the '/staff' listing
+  page), and when that page is UNCHANGED it is absent from pageHashUpdates, so the thin loop still
+  calls replaceChunksForUrl(domain, groupUrl, groupChunks), which deletes every non-preserved
+  chunk at that URL except the group chunk it just inserted. The page's own chunks are destroyed,
+  and because its contentHash was never bumped the next rescrape reports it unchanged and never
+  re-embeds it. '/' is not in HIGH_PRIORITY_PATTERNS, so an unchanged home page is the normal
+  case. The added test only covers the changed-page variant.
 - [x] **(LEO-162) The 'page went empty → clear its chunks' fix is only reachable inside if (hasNormalChanges || has…** (routine 2026-12-05, a4be2b5)
   Found by the grader of LEO-138 (medium, backend/src/services/scrapePersist.js:350). The 'page
   went empty → clear its chunks' fix is only reachable inside `if (hasNormalChanges ||
