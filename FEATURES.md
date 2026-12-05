@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-149) Salvage of a timed-out navigation is gated on a fixed 200-char floor instead of the plain-HTML te…**
+- [x] **(LEO-149) Salvage of a timed-out navigation is gated on a fixed 200-char floor instead of the plain-HTML te…**
   Found by the grader of LEO-146 (high, backend/src/services/puppeteerNav.js:277). Salvage of a
   timed-out navigation is gated on a fixed 200-char floor instead of the plain-HTML text it
   replaces, so a page that times out after painting only a shell (nav + cookie banner, e.g. 250
