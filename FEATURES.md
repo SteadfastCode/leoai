@@ -177,13 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-162) The 'page went empty → clear its chunks' fix is only reachable inside if (hasNormalChanges || has…**
-  Found by the grader of LEO-138 (medium, backend/src/services/scrapePersist.js:350). The 'page
-  went empty → clear its chunks' fix is only reachable inside `if (hasNormalChanges ||
-  hasThinChanges)`. A rescrape whose only change is a page that now yields zero chunks (no other
-  page produced a normal chunk and no thin group was rebuilt) skips the whole loop, so the page
-  keeps its stale chunks AND its `contentHash` is never advanced — the same state recurs on every
-  subsequent run, so gap 2 is never fixed for that case.
 - [ ] **(LEO-163) The new group/page URL collision guard only skips group URLs that appear in pageHashUpdates, i.e.**
   Found by the grader of LEO-137 (high, backend/src/services/scrapePersist.js:425). The new
   group/page URL collision guard only skips group URLs that appear in pageHashUpdates, i.e. pages
@@ -981,6 +974,13 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-162) The 'page went empty → clear its chunks' fix is only reachable inside if (hasNormalChanges || has…** (routine 2026-12-05, a4be2b5)
+  Found by the grader of LEO-138 (medium, backend/src/services/scrapePersist.js:350). The 'page
+  went empty → clear its chunks' fix is only reachable inside `if (hasNormalChanges ||
+  hasThinChanges)`. A rescrape whose only change is a page that now yields zero chunks (no other
+  page produced a normal chunk and no thin group was rebuilt) skips the whole loop, so the page
+  keeps its stale chunks AND its `contentHash` is never advanced — the same state recurs on every
+  subsequent run, so gap 2 is never fixed for that case.
 - [x] **(LEO-161) Linked documents (LEO-144) are retired as dead pages.** (routine 2026-12-05, 974a250)
   Found by the grader of LEO-138 (high, backend/src/services/pageRetire.js:113). Linked documents
   (LEO-144) are retired as dead pages. A stored document URL appears in NO result list when it is

@@ -76,7 +76,7 @@
     "LEO-162": {
       "order": 5,
       "title": "The 'page went empty → clear its chunks' fix is only reachable inside if (hasNormalChanges || has…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-162",
