@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-162) The 'page went empty → clear its chunks' fix is only reachable inside if (hasNormalChanges || has…**
+- [x] **(LEO-162) The 'page went empty → clear its chunks' fix is only reachable inside if (hasNormalChanges || has…**
   Found by the grader of LEO-138 (medium, backend/src/services/scrapePersist.js:350). The 'page
   went empty → clear its chunks' fix is only reachable inside `if (hasNormalChanges ||
   hasThinChanges)`. A rescrape whose only change is a page that now yields zero chunks (no other
