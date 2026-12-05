@@ -271,6 +271,51 @@ async function replaceChunksForUrl(domain, pageUrl, chunks) {
   return inserted.length;
 }
 
+// Replace a GROUP url's chunks without touching a colliding page's own (LEO-163).
+//
+// Since LEO-137 made every stored URL canonical, a thin group's url can be
+// byte-identical to a real page's: the group for thin top-level pages is the
+// site root, and the site root is the home page; '/staff' is both the group for
+// '/staff/*' and the listing page's own url. Where that page CHANGED this run it
+// is in pageHashUpdates, the loop below writes both sets in ONE call, and the
+// thin loop skips the url — so this is reached only for a page the run did NOT
+// rewrite, which is absent from pageHashUpdates altogether. replaceChunksForUrl
+// there deletes every chunk at the url except the group chunks it just inserted:
+// the page's own chunks are destroyed while its contentHash is left alone, so
+// the next rescrape reads the page as unchanged and never re-embeds it. '/' is
+// not a high-priority path, so an unchanged home page is the normal case.
+//
+// The delete is therefore scoped to what a group write actually owns: a chunk at
+// this url whose sourceUrls name some OTHER url. That is exactly what
+// buildGroupChunks writes (its member pages), and what a page's own chunk never
+// has — those carry sourceUrls: [url]. A chunk with no sourceUrls at all
+// predates the field and is left alone: over-preserving leaves a stale chunk
+// that the page's next write replaces, over-deleting destroys content that
+// nothing puts back.
+//
+// Empty chunk list is a no-op for the same reason replaceChunksForUrl's is — see
+// clearChunksForUrl: "the group produced nothing" is not "delete what is there".
+async function replaceGroupChunksForUrl(domain, groupUrl, chunks) {
+  if (chunks.length === 0) return 0;
+  const inserted = await Chunk.insertMany(chunks.map(c => ({ ...c, domain })));
+  const insertedIds = inserted.map(d => d._id);
+  const stale = await Chunk.find(
+    { domain, url: groupUrl, source: { $nin: PRESERVED_SOURCES }, _id: { $nin: insertedIds } },
+    'sourceUrls'
+  ).lean();
+  const ownedByGroup = stale.filter(c => (c.sourceUrls || []).some(u => u !== groupUrl));
+  if (ownedByGroup.length > 0) {
+    await Chunk.deleteMany({ _id: { $in: ownedByGroup.map(c => c._id) } });
+  }
+  const kept = stale.length - ownedByGroup.length;
+  if (kept > 0) {
+    debug('light', `${domain}: ${groupUrl} — deleted ${ownedByGroup.length} stale group chunk(s), kept ${kept} no group write owns — source: their sourceUrls name no other url, so they belong to the page at the same canonical url`);
+  } else {
+    debug('normal', `${domain}: ${groupUrl} — deleted ${ownedByGroup.length} stale group chunk(s), nothing else stored at the url — source: sourceUrls naming a member page`);
+  }
+  return inserted.length;
+}
+
 // Delete a URL's scraped chunks without writing any back (LEO-138).
 //
 // A deliberately separate, opt-in function rather than dropping the
@@ -387,6 +432,8 @@ async function persistRescrapeResult({ domain, result, io = null }) {
     // the second silently deleted what the first had written. Pre-LEO-137 this
     // could already happen whenever a listing page was queued with its trailing
     // slash ('/staff/' as both a page and a group); it was just rarer.
+    // That one-call rule covers only a colliding page this run REWROTE; one it
+    // left alone never enters this loop at all — see replaceGroupChunksForUrl.
     const thinByUrl = groupByUrl(thinGroupChunks);
     const chunksForUrl = (u) => [...(normalByUrl.get(u) || []), ...(thinByUrl.get(u) || [])];
     // Every URL the loop below owns, changed or embed-skipped. The sweep-verdict
@@ -452,7 +499,10 @@ async function persistRescrapeResult({ domain, result, io = null }) {
           debug('normal', `${domain}: ${groupUrl} group chunks written with the page's own — source: canonical group URL equals a page URL`);
           continue;
         }
-        await replaceChunksForUrl(domain, groupUrl, thinByUrl.get(groupUrl) || []);
+        // Scoped delete (LEO-163): hashUpdateUrls only names the pages this run
+        // rewrote, so a group url that equals an UNCHANGED page's url reaches
+        // here, and the full replace deleted that page's chunks.
+        await replaceGroupChunksForUrl(domain, groupUrl, thinByUrl.get(groupUrl) || []);
         emitPageSaved(io, domain, groupUrl);
       }
     }
@@ -577,6 +627,7 @@ module.exports = {
   createSnapshot,
   persistRescrapeResult,
   replaceChunksForUrl,
+  replaceGroupChunksForUrl,
   clearChunksForUrl,
   tallyChunkCounts,
   shapeFailedUrls,
