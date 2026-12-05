@@ -110,6 +110,33 @@ test('nothing else off-domain is followed', () => {
   }
 });
 
+// LEO-152 — the link decides WHAT is fetched, never WHERE. The fetch-time guard
+// (backend/test/outbound-guard.test.js) is the real gate; this keeps an internal
+// address out of the docs map, the `seen` set and any ScrapedPage row as well.
+test('a .pdf link aimed at an internal address is not a document', () => {
+  const internal = [
+    'http://127.0.0.1:9200/_search.pdf',
+    'http://169.254.169.254/latest/meta-data/iam/x.pdf',   // cloud metadata
+    'http://10.1.2.3/intranet/handbook.pdf',
+    'http://192.168.1.1/config.pdf',
+    'http://[::1]:5984/_all_dbs.pdf',
+    'http://localhost/brochure.pdf',
+    'http://mongo.localhost/dump.pdf',
+  ];
+  const docs = new Map();
+  const seen = new Set();
+  for (const href of internal) {
+    assert.equal(classifyDocLink(href, PAGE, SITE), null, `expected ${href} to be rejected`);
+  }
+  noteDocLinks(internal, PAGE, SITE, docs, null, seen);
+  assert.equal(docs.size, 0);
+  assert.equal(seen.size, 0, 'and nothing retirement could later read as a page');
+
+  // A public host with a .pdf is still followed, exactly as before.
+  assert.ok(classifyDocLink('http://203.0.113.9/brochure.pdf', PAGE, SITE) === null, 'documentation range too');
+  assert.ok(classifyDocLink('https://cdn.example.org/brochure.pdf', PAGE, SITE));
+});
+
 test('the entity\'s own domain and its subdomains are left to the crawl', () => {
   assert.equal(classifyDocLink('https://campcalvary.com/b.pdf', PAGE, SITE), null);
   assert.equal(classifyDocLink('https://www.campcalvary.com/b.pdf', PAGE, SITE), null);
