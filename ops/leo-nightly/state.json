@@ -76,7 +76,7 @@
     "LEO-166": {
       "order": 5,
       "title": "The near-empty rule partially re-breaks LEO-083 for small thin-page groups.",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-166",

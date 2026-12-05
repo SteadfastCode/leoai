@@ -177,16 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-166) The near-empty rule partially re-breaks LEO-083 for small thin-page groups.**
-  Found by the grader of LEO-136 (medium, backend/src/services/crawlFilter.js:261). The near-empty
-  rule partially re-breaks LEO-083 for small thin-page groups. In a group chunk the leading header
-  block is just '[Source: groupUrl]' and every other [Source:] line is discounted, so a group
-  containing one card is measured as only its [H1] plus body: '[H1] Bob Lee' + 'bob@gbc.org' = 24
-  chars < 40, and the chunk is dropped — the staff member disappears from the KB. The test only
-  exercises a two-card group (42+ chars), so the single-card/short-name boundary is untested even
-  though multi-URL grouping exists precisely to stop thin staff pages from being lost. Compounded
-  on rescrape: embedThinPageGroups still returns the groupUrl, so the previously stored group
-  chunks for that URL are deleted and not replaced.
 - [ ] **(LEO-159) The new sweep-verdict pass treats the synthetic group URL as a swept page, so it writes/blanks sc…**
   Found by the grader of LEO-116 (medium, backend/src/services/scrapePersist.js:391). The new
   sweep-verdict pass treats the synthetic group URL as a swept page, so it writes/blanks scanRules
@@ -942,6 +932,16 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-166) The near-empty rule partially re-breaks LEO-083 for small thin-page groups.** (routine 2026-12-05, a4e941a)
+  Found by the grader of LEO-136 (medium, backend/src/services/crawlFilter.js:261). The near-empty
+  rule partially re-breaks LEO-083 for small thin-page groups. In a group chunk the leading header
+  block is just '[Source: groupUrl]' and every other [Source:] line is discounted, so a group
+  containing one card is measured as only its [H1] plus body: '[H1] Bob Lee' + 'bob@gbc.org' = 24
+  chars < 40, and the chunk is dropped — the staff member disappears from the KB. The test only
+  exercises a two-card group (42+ chars), so the single-card/short-name boundary is untested even
+  though multi-URL grouping exists precisely to stop thin staff pages from being lost. Compounded
+  on rescrape: embedThinPageGroups still returns the groupUrl, so the previously stored group
+  chunks for that URL are deleted and not replaced.
 - [x] **(LEO-165) dropNearEmptyChunks is applied to chunkText() output, which includes the synthetic LEO-018 hours…** (routine 2026-12-05, b5c097e)
   Found by the grader of LEO-136 (high, backend/src/services/scraper.js:848). dropNearEmptyChunks
   is applied to chunkText() output, which includes the synthetic LEO-018 hours chunk appended at
