@@ -328,6 +328,16 @@ async function persistRescrapeResult({ domain, result, io = null }) {
 
   const hasNormalChanges = embeddedChunks.length > 0;
   const hasThinChanges   = thinGroupChunks.length > 0;
+  // The loop below OWNS pageHashUpdates (LEO-162). It is the only writer of a
+  // changed page's contentHash, and since LEO-138 the only place a page that went
+  // empty has its stale chunks cleared. Gating it on the two chunk sets was a
+  // proxy for "is there work to do", and that proxy is wrong in exactly the case
+  // the clear exists for: a rescrape whose ONLY change is a page that now yields
+  // zero chunks has nothing in EITHER set, so the whole loop was skipped and the
+  // page kept its stale chunks AND its old contentHash. The next run then saw no
+  // change at all, so it did not even list the page — and the state recurred for
+  // good. Ask pageHashUpdates itself whether the loop has anything to write.
+  const hasPageUpdates   = pageHashUpdates.length > 0;
   let snapshot = null;
 
   // Dead-page retirement (LEO-138), decided BEFORE anything is written: the rows
@@ -341,13 +351,22 @@ async function persistRescrapeResult({ domain, result, io = null }) {
   // Hoisted out of the change block below: a rescrape in which nothing changed
   // can still retire a page the site has deleted, and that deletion needs a
   // restore path exactly as much as a content change does.
-  if (hasNormalChanges || hasThinChanges || retiredUrls.length > 0) {
-    // Snapshot first — before any mutations so a restore is always possible
-    snapshot = await createSnapshot(domain, 'rescrape', [...changedUrls, ...thinGroupUrls, ...retiredUrls]);
+  if (hasNormalChanges || hasThinChanges || hasPageUpdates || retiredUrls.length > 0) {
+    // Snapshot first — before any mutations so a restore is always possible.
+    // The pageHashUpdates URLs are in the list for the same reason the retired
+    // ones are (LEO-162): the loop below can CLEAR a page's chunks, and a page
+    // that went thin is named nowhere else in the result — changedUrls is the
+    // non-thin set, and the group chunk its text moved into is filed under the
+    // group URL — so without them the one deletion of the run would be the one
+    // deletion with no restore path. Deduped: a normal changed page is in both
+    // lists, and since LEO-137 a group URL can equal a page URL.
+    snapshot = await createSnapshot(domain, 'rescrape', [
+      ...new Set([...changedUrls, ...thinGroupUrls, ...pageHashUpdates.map((p) => p.url), ...retiredUrls]),
+    ]);
     await recordFailedUrls(snapshot?._id, failedUrls);
   }
 
-  if (hasNormalChanges || hasThinChanges) {
+  if (hasNormalChanges || hasThinChanges || hasPageUpdates) {
     // Counted across BOTH chunk sets so a thin page folded into a group chunk is
     // credited on its own ScrapedPage row rather than written back as zero.
     const chunkCountByUrl = tallyChunkCounts([...embeddedChunks, ...thinGroupChunks]);
