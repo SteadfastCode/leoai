@@ -25,15 +25,34 @@
 //                   length. This is what saves a short line that sits alone
 //                   between two long ones, where there is no run to join.
 //
-// Nav and footer chrome stays excluded exactly as it is today, by two
+// Nav and footer chrome stays excluded exactly as it is today, by these
 // deliberate narrowings:
 //
-//   * A run is only joined when at least one of its lines carries a schedule
-//     signal. Nav menus are runs of short lines too; none of them says
-//     "7:00 pm". Without this gate, Puppeteer's innerText — which separates
-//     sibling blocks with a single '\n', unlike the cheerio path where every
-//     block boundary is a blank line — would fold a whole header menu into one
-//     long paragraph that then clears the 20-char floor.
+//   * The run-join gate, tightened by LEO-153. Nav menus are runs of short
+//     lines too, and Puppeteer's innerText separates sibling blocks with a
+//     single '\n' — unlike the cheerio path, where every block boundary is a
+//     blank line AND nav/header/footer are removed outright before extraction.
+//     A whole header menu therefore arrives here as ONE block of short lines.
+//     Requiring merely that SOME line of the run carry a signal was not
+//     enough: WEEKDAY_RE and MONTH_RE match ordinary menu wording ("Sunday
+//     Services", "May"), so a single menu item folded
+//     Home/About/Sunday Services/Give/Events/Contact into one ~46-char
+//     paragraph that then cleared keepPara's 20-char floor — chrome that the
+//     cheerio path never sees and that was dropped before LEO-143. Four
+//     conditions now hold before a run is joined (see joinableRun):
+//       1. Its FIRST line carries a signal. Leading chrome is never swallowed;
+//          it is emitted one line at a time, exactly as the old split did.
+//       2. The run is trimmed back to its LAST signal-carrying line, so
+//          trailing chrome — a footer menu sitting under a schedule — stays
+//          outside the join.
+//       3. At least one line carries a STRONG signal: a clock time, a meridiem
+//          time, a slash date or a price. A weekday or a month word is a WEAK
+//          signal — enough for keepPara to keep one short line on its own,
+//          which is how "Closed Sundays" survives, but never enough on its own
+//          to join a run, because that is the wording nav shares.
+//       4. At least half the trimmed run's lines carry a signal, so a real
+//          schedule cannot drag a block of menu items along between two of its
+//          own times.
 //   * A joined paragraph is capped at MAX_JOIN_LEN, which is scraper.js's
 //     BOILERPLATE_MAX. Paragraphs longer than that bypass cross-page dedup
 //     (they are assumed to be real prose), so an uncapped join of a footer
@@ -109,22 +128,42 @@ const MIN_RUN = 2;
 // paragraphs, which still sit adjacent and in order in the same chunk.
 const MAX_JOIN_LEN = 200;
 
+// Consecutive lines carrying no schedule signal that a join may absorb. One is
+// a schedule's label line between two of its times; two in a row is a menu.
+const MAX_CHROME_GAP = 1;
+
+// How many held-back runs one page's text reports at the verbose tier. A nav
+// menu trips the gate once per line as the run window shrinks, so this is a
+// log cap, not a limit on how many runs the gate may reject.
+const MAX_REJECTED_LOGGED = 5;
+
 // Strip leading [SB]/[H*] markers — for length and heading tests only; the
 // returned paragraphs always keep their markers for the downstream pipeline.
 function bareText(line) {
   return line.replace(MARKER_PREFIX_RE, '');
 }
 
-// True when a line carries a time, a date, a weekday or a price, and so must
-// be kept whatever its length.
-function isScheduleLine(line) {
+// A STRONG signal: a clock time, a meridiem time, a slash date or a price —
+// the markers the module header means by "none of them says 7:00 pm". Nav and
+// footer menus do not carry one; a published schedule carries one per line.
+// Only a strong signal can open a join (LEO-153).
+function isStrongScheduleLine(line) {
   const bare = bareText(String(line ?? ''));
   return CLOCK_RE.test(bare)
     || MERIDIEM_RE.test(bare)
-    || WEEKDAY_RE.test(bare)
-    || MONTH_RE.test(bare)
     || SLASH_DATE_RE.test(bare)
     || PRICE_RE.test(bare);
+}
+
+// True when a line carries a time, a date, a weekday or a price, and so must
+// be kept whatever its length. Weekday and month words are the WEAK half of
+// this test: enough to keep a lone short line ("Closed Sundays"), never enough
+// by themselves to join a run — that distinction is isStrongScheduleLine's.
+function isScheduleLine(line) {
+  const bare = bareText(String(line ?? ''));
+  return isStrongScheduleLine(line)
+    || WEEKDAY_RE.test(bare)
+    || MONTH_RE.test(bare);
 }
 
 // A heading is never folded into a run — it is the schedule's label, and
@@ -137,6 +176,43 @@ function isShort(line) {
   return !isHeading(line) && bareText(line).length <= SHORT_LINE_MAX;
 }
 
+// The run-join gate (LEO-153). Given a candidate run of consecutive short
+// lines, return the part of it that may be joined, or the reason it may not.
+// See the four conditions in the module header; the shape that forced them is
+// Puppeteer's innerText, where an unstripped header menu is one block of short
+// lines and one accidental "Sunday Services" used to carry the whole menu in.
+//
+// A rejected run is NOT consumed: toParagraphs emits its first line and
+// re-derives the run from the next one, which is byte-for-byte what
+// `text.split(/\n+/)` produced before LEO-143.
+function joinableRun(run) {
+  if (run.length < MIN_RUN) return { reason: 'too-short' };
+  // 1. Leading chrome is never swallowed.
+  if (!isScheduleLine(run[0])) return { reason: 'no-leading-signal' };
+  // 2. Trailing chrome is left outside the join.
+  let last = run.length - 1;
+  while (last >= 0 && !isScheduleLine(run[last])) last -= 1;
+  const trimmed = run.slice(0, last + 1);
+  if (trimmed.length < MIN_RUN) return { reason: 'trimmed-too-short' };
+  // 3. A weekday or month word alone — nav wording — never opens a join.
+  if (!trimmed.some(isStrongScheduleLine)) return { reason: 'no-strong-signal' };
+  // 4. Only ONE line at a time may ride along without a signal of its own.
+  //    A schedule's label lines arrive one at a time between its times
+  //    ("7:00 Dinner / Dining Hall / 8:15 SESSION #1"); menu items arrive in
+  //    blocks, so a gap of two or more lines is chrome and the run is not
+  //    joined. This is what stops a header menu that sits directly above a
+  //    service-times block — the innerText shape, with no blank line between
+  //    them — from being carried in on the schedule's back. It also bounds a
+  //    join's density: first and last lines carry a signal and no gap is wider
+  //    than one, so at least half of a joined run is signal-carrying.
+  let gap = 0;
+  for (const line of trimmed) {
+    gap = isScheduleLine(line) ? 0 : gap + 1;
+    if (gap > MAX_CHROME_GAP) return { reason: 'chrome-gap' };
+  }
+  return { run: trimmed };
+}
+
 // Split a page's extracted text into paragraphs, joining short schedule runs.
 //
 // Drop-in replacement for `text.split(/\n+/).map(p => p.trim()).filter(Boolean)`:
@@ -146,6 +222,7 @@ function isShort(line) {
 function toParagraphs(text, source = null) {
   const out = [];
   const joined = [];
+  const rejected = [];
 
   for (const block of String(text ?? '').split(/\n{2,}/)) {
     const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -164,23 +241,39 @@ function toParagraphs(text, source = null) {
       }
 
       const run = lines.slice(i, end);
-      if (run.length >= MIN_RUN && run.some(isScheduleLine)) {
-        out.push(run.join('\n'));
-        joined.push(run);
-        i = end;
+      const verdict = joinableRun(run);
+      if (verdict.run) {
+        out.push(verdict.run.join('\n'));
+        joined.push(verdict.run);
+        i += verdict.run.length;
       } else {
         // No joinable run here — emit this line exactly as the old split did.
+        // Near-misses (the run held a signal somewhere but failed the gate) are
+        // the ones worth naming at the verbose tier; a signal-free menu is the
+        // ordinary case on every page and would drown the log.
+        if (rejected.length < MAX_REJECTED_LOGGED && run.length >= MIN_RUN && run.some(isScheduleLine)) {
+          rejected.push({ reason: verdict.reason, run });
+        }
         out.push(lines[i]);
         i += 1;
       }
     }
   }
 
+  const where = source ? ` source: ${source}` : ' source: unlabelled call site';
+
   if (joined.length > 0) {
-    const where = source ? ` source: ${source}` : ' source: unlabelled call site';
+    const gated = rejected.length > 0 ? `, ${rejected.length} run(s) held back by the chrome gate` : '';
     debug(source ? 'light' : 'normal',
-      `joined ${joined.length} short-line run(s), ${joined.reduce((n, r) => n + r.length, 0)} lines —${where} — first "${joined[0][0]}"`);
+      `joined ${joined.length} short-line run(s), ${joined.reduce((n, r) => n + r.length, 0)} lines${gated} —${where} — first "${joined[0][0]}"`);
     for (const run of joined) debug('verbose', `  run: ${JSON.stringify(run.join(' | '))}`);
+  }
+
+  // Why a run that LOOKED like a schedule was not joined (LEO-153) — the
+  // question a "my service times are still scattered" report asks. Verbose
+  // only: a page's nav trips this on every page of a JS-rendered site.
+  for (const { reason, run } of rejected) {
+    debug('verbose', `  held back (${reason}) —${where} — ${JSON.stringify(run.join(' | '))}`);
   }
 
   return out;
@@ -189,6 +282,7 @@ function toParagraphs(text, source = null) {
 module.exports = {
   toParagraphs,
   isScheduleLine,
+  isStrongScheduleLine,
   SHORT_LINE_MAX,
   MIN_RUN,
   MAX_JOIN_LEN,
