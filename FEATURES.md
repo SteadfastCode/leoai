@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-156) The item's promise that a stranger cannot claim a domain someone else owns is not achieved: POST…**
+- [x] **(LEO-156) The item's promise that a stranger cannot claim a domain someone else owns is not achieved: POST…**
   Found by the grader of LEO-108 (high, backend/src/routes/auth.js:40). The item's promise that a
   stranger cannot claim a domain someone else owns is not achieved: `POST /auth/register`, public
   and unauthenticated in the same file and mounted at backend/index.js:40, takes `entityDomain`
