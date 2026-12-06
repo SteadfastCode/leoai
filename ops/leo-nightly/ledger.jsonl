@@ -681,3 +681,4 @@
 {"event":"claim","runId":"2026-12-05T23:23:37.304Z","item":"LEO-156","model":"claude-opus-5","effort":"xhigh","attempt":1,"atUtc":"2026-12-06T00:35:51.293Z"}
 {"event":"complete","runId":"2026-12-05T23:23:37.304Z","item":"LEO-156","mergeSha":"5e3f32ddce98cee725d6fbd2ce9ffed5441a07a4","durationMin":35,"costUsd":null,"model":"claude-opus-5","effort":"xhigh","atUtc":"2026-12-06T01:10:24.881Z"}
 {"event":"claim","runId":"2026-12-06T02:05:06.343Z","item":"LEO-127","model":"claude-opus-5","effort":"xhigh","attempt":1,"atUtc":"2026-12-06T02:06:07.941Z"}
+{"event":"complete","runId":"2026-12-06T02:05:06.343Z","item":"LEO-127","mergeSha":"5a97e92adfaaeaa423c35e307f66bdf512a60c1b","durationMin":11,"costUsd":null,"model":"claude-opus-5","effort":"xhigh","atUtc":"2026-12-06T02:16:46.849Z"}

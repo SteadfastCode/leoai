@@ -192,15 +192,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
   a second $10/mo add-on subscription (and conversely a comped entity gets 409 'already active'
   and can never actually subscribe, while cancel 400s for lack of a subscription id). Its fix is
   in a path routine runs may not change, so it waits for an interactive session.
-- [x] **(LEO-127) The same escalation remains open through a third, unauthenticated door: POST /auth/register (publ…**
-  Found by the grader of LEO-106 (high, backend/src/routes/auth.js:33). The same escalation
-  remains open through a third, unauthenticated door: `POST /auth/register` (public, mounted at
-  backend/index.js:40) takes `role` straight off the body (`const assignedRole = role || 'owner'`)
-  and writes `roles: [assignedRole]` into memberships, so anyone can self-register with `role:
-  'superadmin'` in ONE request — stronger than the two-request owner path this item closes.
-  `assertAssignableRole` is not called there, contradicting its own docblock ("called by every
-  door that writes a role") and the test header's "three doors" framing; the new suite's
-  end-to-end test only asserts nobody became superadmin via the invite path.
 - [ ] **(LEO-128) citeAnchor never uses the absorbed anchor when the receiving chunk has its own [H2] header, so th…**
   Found by the grader of LEO-102 (medium, backend/src/services/rag.js:40). citeAnchor never uses
   the absorbed anchor when the receiving chunk has its own [H2] header, so the headline failure
@@ -844,6 +835,15 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-127) The same escalation remains open through a third, unauthenticated door: POST /auth/register (publ…** (routine 2026-12-05, 5a97e92)
+  Found by the grader of LEO-106 (high, backend/src/routes/auth.js:33). The same escalation
+  remains open through a third, unauthenticated door: `POST /auth/register` (public, mounted at
+  backend/index.js:40) takes `role` straight off the body (`const assignedRole = role || 'owner'`)
+  and writes `roles: [assignedRole]` into memberships, so anyone can self-register with `role:
+  'superadmin'` in ONE request — stronger than the two-request owner path this item closes.
+  `assertAssignableRole` is not called there, contradicting its own docblock ("called by every
+  door that writes a role") and the test header's "three doors" framing; the new suite's
+  end-to-end test only asserts nobody became superadmin via the invite path.
 - [x] **(LEO-156) The item's promise that a stranger cannot claim a domain someone else owns is not achieved: POST…** (routine 2026-12-05, 5e3f32d)
   Found by the grader of LEO-108 (high, backend/src/routes/auth.js:40). The item's promise that a
   stranger cannot claim a domain someone else owns is not achieved: `POST /auth/register`, public

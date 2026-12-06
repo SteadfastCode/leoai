@@ -112,7 +112,7 @@
     "LEO-127": {
       "order": 7,
       "title": "The same escalation remains open through a third, unauthenticated door: POST /auth/register (publ…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-127",
