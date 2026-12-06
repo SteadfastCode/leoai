@@ -177,15 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-154) const signupEmail = email.trim() sits OUTSIDE the try/catch, so a non-string email (e.g.**
-  Found by the grader of LEO-108 (high, backend/src/routes/auth.js:109). `const signupEmail =
-  email.trim()` sits OUTSIDE the try/catch, so a non-string `email` (e.g. `{"email": 42}` or
-  `["a@b.c"]` — the required-field check only tests truthiness) throws TypeError inside an async
-  Express 4 handler; there is no global `unhandledRejection` handler in backend/index.js, so an
-  unauthenticated POST /auth/onboard kills the whole backend process. On main the same
-  `email.trim()` lived inside the try and merely returned 500, and this diff defensively wrote
-  `String(alphaCode).trim()` while leaving email unguarded — a regression in handling of untrusted
-  input.
 - [ ] **(LEO-155) The domain claim is still check-then-act: claimCheck reads Entity.exists/User.exists, then ~250ms…**
   Found by the grader of LEO-108 (medium, backend/src/routes/auth.js:134). The domain claim is
   still check-then-act: `claimCheck` reads `Entity.exists`/`User.exists`, then ~250ms of
@@ -871,6 +862,15 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-154) const signupEmail = email.trim() sits OUTSIDE the try/catch, so a non-string email (e.g.** (routine 2026-12-05, 8270137)
+  Found by the grader of LEO-108 (high, backend/src/routes/auth.js:109). `const signupEmail =
+  email.trim()` sits OUTSIDE the try/catch, so a non-string `email` (e.g. `{"email": 42}` or
+  `["a@b.c"]` — the required-field check only tests truthiness) throws TypeError inside an async
+  Express 4 handler; there is no global `unhandledRejection` handler in backend/index.js, so an
+  unauthenticated POST /auth/onboard kills the whole backend process. On main the same
+  `email.trim()` lived inside the try and merely returned 500, and this diff defensively wrote
+  `String(alphaCode).trim()` while leaving email unguarded — a regression in handling of untrusted
+  input.
 - [x] **(LEO-153) The run-join gate only requires ONE line in a short-line run to carry a schedule signal, and WEEK…** (routine 2026-12-05, 273e6ce)
   Found by the grader of LEO-143 (medium, backend/src/services/scheduleLines.js:167). The run-join
   gate only requires ONE line in a short-line run to carry a schedule signal, and

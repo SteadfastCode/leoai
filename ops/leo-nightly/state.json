@@ -76,7 +76,7 @@
     "LEO-154": {
       "order": 5,
       "title": "const signupEmail = email.trim() sits OUTSIDE the try/catch, so a non-string email (e.g.",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-154",
