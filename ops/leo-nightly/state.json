@@ -112,7 +112,7 @@
     "LEO-128": {
       "order": 7,
       "title": "citeAnchor never uses the absorbed anchor when the receiving chunk has its own [H2] header, so th…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-128",

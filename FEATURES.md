@@ -192,15 +192,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
   a second $10/mo add-on subscription (and conversely a comped entity gets 409 'already active'
   and can never actually subscribe, while cancel 400s for lack of a subscription id). Its fix is
   in a path routine runs may not change, so it waits for an interactive session.
-- [x] **(LEO-128) citeAnchor never uses the absorbed anchor when the receiving chunk has its own [H2] header, so th…**
-  Found by the grader of LEO-102 (medium, backend/src/services/rag.js:40). citeAnchor never uses
-  the absorbed anchor when the receiving chunk has its own [H2] header, so the headline failure
-  the item describes — a retrieval hit on the appended trailing text deep-linking to the
-  *preceding* section — is unchanged from main. The branch reduces to `sectionAnchor ||
-  extras[0]`: whenever `sectionAnchor` exists (the canonical merged case, test D) `extraAnchors`
-  has zero effect on the citation, despite the item asking the builder to 'prefer the anchor whose
-  heading text actually appears in the matched chunk' (the absorbed [H2] text does appear, in the
-  body).
 - [ ] **(LEO-129) The rollback cannot be retried by "the next hourly tick" as the code comment and item claim: the…**
   Found by the grader of LEO-100 (medium, backend/src/services/weeklyDigest.js:464). The rollback
   cannot be retried by "the next hourly tick" as the code comment and item claim: the only caller
@@ -835,6 +826,15 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-128) citeAnchor never uses the absorbed anchor when the receiving chunk has its own [H2] header, so th…** (routine 2026-12-06, 4468a9e)
+  Found by the grader of LEO-102 (medium, backend/src/services/rag.js:40). citeAnchor never uses
+  the absorbed anchor when the receiving chunk has its own [H2] header, so the headline failure
+  the item describes — a retrieval hit on the appended trailing text deep-linking to the
+  *preceding* section — is unchanged from main. The branch reduces to `sectionAnchor ||
+  extras[0]`: whenever `sectionAnchor` exists (the canonical merged case, test D) `extraAnchors`
+  has zero effect on the citation, despite the item asking the builder to 'prefer the anchor whose
+  heading text actually appears in the matched chunk' (the absorbed [H2] text does appear, in the
+  body).
 - [x] **(LEO-127) The same escalation remains open through a third, unauthenticated door: POST /auth/register (publ…** (routine 2026-12-05, 5a97e92)
   Found by the grader of LEO-106 (high, backend/src/routes/auth.js:33). The same escalation
   remains open through a third, unauthenticated door: `POST /auth/register` (public, mounted at
