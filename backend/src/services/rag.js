@@ -9,6 +9,8 @@ const { demoteStaleEvents } = require('./contentDate');
 const { selectRelevant } = require('./ragSelect');
 // Rerank fixes the ORDER vector search gets wrong; it never gates (LEO-140).
 const { rerankChunks, rerankEnabled, RERANK_CANDIDATES } = require('./ragRerank');
+// Which of a merged chunk's headings the cited link lands on (LEO-102, LEO-128).
+const { citeAnchor } = require('./ragAnchor');
 
 const MAX_CHUNKS = 10;
 const MAX_CONTEXT_CHARS = 6000;
@@ -31,25 +33,13 @@ function pageName(chunk) {
   return slug.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ').trim() || 'this page';
 }
 
-// Anchor to deep-link for a chunk (LEO-102). A section too small to stand alone is folded
-// into the chunk before it by the scraper's trailing merge: its [H2] line travels with the
-// body, its metadata does not, and its anchor rides along in `extraAnchors`. Prefer the
-// heading whose text actually heads this chunk — the one in the header block, which
-// `sectionAnchor` describes. Only when the receiving chunk had no heading of its own is the
-// absorbed heading the one this text sits under, so only then is its anchor the right link.
-function citeAnchor(chunk) {
-  const extras = (chunk.extraAnchors || []).filter(Boolean);
-  if (extras.length === 0) return chunk.sectionAnchor || null;
-  const header = (chunk.content || '').split('\n\n')[0];
-  return /^\[H2\] /m.test(header) ? (chunk.sectionAnchor || null) : extras[0];
-}
-
 // Pack chunks into a context string up to maxChars. An oversized chunk is
 // SKIPPED rather than aborting the loop (LEO-020) — small high-scoring
 // siblings later in the list still fit. Chunk order is score order, so the
 // packing remains greedy-by-relevance.
 // sources entries are { url, name } — the name is what Leo uses as link text.
-function packContext(chunks, maxChars) {
+// `query` only picks between the headings a merged chunk carries (ragAnchor).
+function packContext(chunks, maxChars, query = '') {
   let context = '';
   const sources = [];
   const seenUrls = new Set();
@@ -60,7 +50,7 @@ function packContext(chunks, maxChars) {
     // sections still yields a single source entry (LEO-032).
     if (seenUrls.has(chunk.url)) continue;
     seenUrls.add(chunk.url);
-    const anchor = citeAnchor(chunk);
+    const anchor = citeAnchor(chunk, query);
     sources.push({
       url: anchor ? `${chunk.url}#${anchor}` : chunk.url,
       name: pageName(chunk),
@@ -134,7 +124,7 @@ async function retrieveContext(domain, query, threshold = DEFAULT_THRESHOLD) {
   const pageChunks  = relevant.filter(c => c.source !== 'owner_reply');
   const replyChunks = relevant.filter(c => c.source === 'owner_reply');
 
-  const { context, sources } = packContext(demoteStaleEvents([...pageChunks, ...siblings]), MAX_CONTEXT_CHARS);
+  const { context, sources } = packContext(demoteStaleEvents([...pageChunks, ...siblings]), MAX_CONTEXT_CHARS, query);
 
   let ownerReplyContext = '';
   for (const chunk of replyChunks) {
