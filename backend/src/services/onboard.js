@@ -130,6 +130,65 @@ function claimCheck({ entityExists, memberExists } = {}) {
   return { ok: true };
 }
 
+// The legacy door's own message. `role` is not a thing a signup chooses — the
+// account a signup creates owns the domain it claims, and every other role is
+// handed out by somebody who already holds the entity.
+const ROLE_NOT_CHOSEN =
+  'role cannot be chosen at signup. Ask the entity owner to invite you from Settings → Team.';
+
+/**
+ * The extra rule `POST /auth/register` needs before it may hand its body to the
+ * shared signup, and the body it should hand over (LEO-156).
+ *
+ * /register predates /onboard and was never retired, so it is a second PUBLIC,
+ * UNAUTHENTICATED signup door; it is now the same door, because it forwards to
+ * the same `signup()`. Two things still differ about what arrives at it:
+ *
+ *   - It names the domain `entityDomain`, so that is mapped onto `domain`,
+ *     which is the field `signup()` normalises, claim-checks and then writes.
+ *     The value CHECKED is therefore always the value WRITTEN; a body carrying
+ *     both wins on `domain`, the canonical name, and there is no split-brain in
+ *     which one field is vetted and the other stored.
+ *   - It accepted a `role` off the body and wrote it verbatim, which is how
+ *     `role: 'superadmin'` was self-assignable in ONE unauthenticated request
+ *     (`isSuperAdmin()` is true when ANY membership for ANY domain holds that
+ *     string). Signup writes `owner` and nothing else, so the only `role` this
+ *     door still accepts is an absent one or that same `owner` — a value that
+ *     changes nothing. Anything else is refused BY NAME rather than quietly
+ *     ignored, so a caller asking for a role it will not get hears about it.
+ *
+ * Pure, and never throws: pass it whatever arrived as a body. Returns
+ * `{ ok: true, body }` with the body to forward, or the usual
+ * `{ ok, status, error, reason }` refusal.
+ */
+function registerDoorCheck(body) {
+  const sent = body && typeof body === 'object' ? body : {};
+  const { role } = sent;
+
+  if (role !== undefined && role !== null && role !== '') {
+    if (typeof role !== 'string') {
+      debug('light', 'refused register door — source: role is not text');
+      return { ok: false, status: 400, error: 'role must be text', reason: 'role-type' };
+    }
+    if (role === 'superadmin') {
+      debug('light', "refused register door — source: role 'superadmin' is never assignable");
+      return { ok: false, status: 403, error: 'superadmin cannot be assigned', reason: 'superadmin' };
+    }
+    if (role !== 'owner') {
+      debug('light', `refused register door — source: role ${JSON.stringify(role)} is not a signup's to choose`);
+      return { ok: false, status: 400, error: ROLE_NOT_CHOSEN, reason: 'role-not-owner' };
+    }
+  }
+
+  // `domain` wins when both are present; `signup()` reads only `domain`.
+  const domain = typeof sent.domain === 'string' && sent.domain.trim()
+    ? sent.domain
+    : sent.entityDomain;
+
+  debug('verbose', `register door forwarding to signup (domain=${JSON.stringify(domain)})`);
+  return { ok: true, body: { ...sent, domain } };
+}
+
 /**
  * Why the atomic consume found no slot. The consume is a single conditional
  * update so the cap cannot be read and written in two steps, which means a
@@ -175,9 +234,11 @@ module.exports = {
   normalizeDomain,
   fieldCheck,
   claimCheck,
+  registerDoorCheck,
   describeCodeRefusal,
   codeConsumeFilter,
   debug,
   CLAIMED,
   REQUIRED,
+  ROLE_NOT_CHOSEN,
 };

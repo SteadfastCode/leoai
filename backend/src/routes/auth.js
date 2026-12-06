@@ -23,6 +23,7 @@ const {
   normalizeDomain,
   fieldCheck,
   claimCheck,
+  registerDoorCheck,
   describeCodeRefusal,
   codeConsumeFilter,
   CLAIMED,
@@ -37,41 +38,38 @@ const ORIGIN = process.env.DASHBOARD_ORIGIN || 'http://localhost:5173';
 // Password auth
 // ---------------------------------------------------------------------------
 
-// POST /auth/register — create a new user account
-// entityDomain is required unless role is 'superadmin'
+// POST /auth/register — the legacy signup door, now the SAME door as
+// /auth/onboard (LEO-156).
+//
+// It is public and unauthenticated, it predates /onboard, and nothing calls it:
+// the dashboard's signup posts to /onboard. What it still was, though, was a
+// second way in holding none of /onboard's locks — it took `entityDomain` and
+// `role` straight off the body and wrote `memberships: [{ entityDomain, roles:
+// [role || 'owner'] }]` with no alpha code, no claim check and no role
+// whitelist. So a stranger could claim a live entity's domain and receive owner
+// over its conversations, settings and billing, or self-assign `superadmin`
+// outright (`isSuperAdmin()` is true when ANY membership for ANY domain holds
+// that string) — one request, no code, past every guard /onboard exists to be.
+//
+// Removing a route is a two-merge change, so it forwards rather than 410s: one
+// whitelist on the single field whose meaning differs here, then the shared
+// `signup()`, which spends the alpha code atomically, takes the domain claim by
+// insert, and writes `roles: ['owner']` and nothing else. Same request contract
+// as /onboard from here on — an `alphaCode` is required at this door too — and
+// the same 201 body comes back.
+//
+// Creating a superadmin is no longer one of this door's powers, and there is no
+// route that has it: do that in the database, deliberately, by hand.
 router.post('/register', async (req, res) => {
-  const { name, email, password, entityDomain, role } = req.body;
-  const assignedRole = role || 'owner';
-  const needsDomain = assignedRole !== 'superadmin';
-  if (!name || !email || !password || (needsDomain && !entityDomain)) {
-    return res.status(400).json({ error: 'name, email, password, and entityDomain are required' });
+  const door = registerDoorCheck(req.body);
+  if (!door.ok) {
+    return res.status(door.status).json({ error: door.error });
   }
-
-  try {
-    const existing = await User.findOne({ email });
-    if (existing) return res.status(409).json({ error: 'Email already registered' });
-
-    const hashedPassword = await bcrypt.hash(password, 12);
-    const memberships = entityDomain
-      ? [{ entityDomain, roles: [assignedRole], permissions: [] }]
-      : [];
-
-    const user = await User.create({
-      name,
-      email,
-      hashedPassword,
-      memberships,
-    });
-
-    const accessToken = signAccessToken(user);
-    const refreshToken = signRefreshToken(user);
-    user.refreshTokens.push({ token: refreshToken, expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) });
-    await user.save();
-
-    res.status(201).json({ accessToken, refreshToken, user: safeUser(user) });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  // The mapped body (`entityDomain` -> `domain`) is both what the guards in
+  // signup() read AND what they write, so nothing is vetted under one name and
+  // stored under another.
+  req.body = door.body;
+  return signup(req, res);
 });
 
 // Release an alpha-code use taken by a signup that then failed, so a crashed or
@@ -113,6 +111,22 @@ async function releaseDomainClaim(domain, userId) {
 // POST /auth/onboard — alpha signup: spend the code, claim the domain, create
 // user + entity membership, return tokens
 router.post('/onboard', async (req, res) => {
+  return signup(req, res);
+});
+
+// The hardened signup both public doors run on (LEO-156). Every guard in here
+// — the one-shot alpha-code consume, the domain claim taken by INSERT, the role
+// it writes — is reached by `POST /auth/onboard` and by `POST /auth/register`
+// alike, because the two routes call this SAME function instead of each keeping
+// their own copy of the rules. /register kept its own copy and had none of them
+// (see its comment above), so the guard this function exists to be was
+// bypassable in one unauthenticated request. Two doors each holding a private
+// copy of a lock is how that happened — the same way three doors drifted apart
+// on roles in LEO-106 — and one function is why it cannot happen again.
+//
+// Reads nothing off `req` but `req.body`, which is what lets /register hand it
+// a body it has mapped onto this one's field names.
+async function signup(req, res) {
   const { name, email, password, alphaCode, domain, businessName, ownerPhone, quotaAlertChannels } = req.body;
 
   // Presence AND type, before anything derives a value from any of them. A
@@ -266,7 +280,7 @@ router.post('/onboard', async (req, res) => {
     if (consumed) await releaseAlphaCode(consumed._id, signupEmail, usedAt);
     res.status(500).json({ error: err.message });
   }
-});
+}
 
 // POST /auth/login
 router.post('/login', async (req, res) => {
