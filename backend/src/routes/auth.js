@@ -18,7 +18,7 @@ const { requireAuth, signAccessToken, signRefreshToken, JWT_SECRET, isSuperAdmin
 const { ROLE_PRESETS } = require('../models/Permission');
 const { sendEmailRaw } = require('../services/notifications');
 const { hashResetToken } = require('../services/resetToken');
-const { assertAssignableRole } = require('../services/team');
+const { assertAssignableRole, SIGNUP_ROLE } = require('../services/team');
 const {
   normalizeDomain,
   fieldCheck,
@@ -147,6 +147,21 @@ async function signup(req, res) {
     return res.status(400).json({ error: 'domain must be a website domain, e.g. example.com' });
   }
 
+  // This function is a door that WRITES a role, so it asks the one rule that
+  // every such door runs (services/team.js) which role it may write, instead of
+  // hardcoding one and trusting it stays assignable (LEO-127). It takes no role
+  // off the body — LEO-156 closed that — so there is no escalation here to
+  // catch; what this catches is the codebase contradicting itself, e.g.
+  // SIGNUP_ROLE dropped from ROLE_PRESETS or made never-assignable, in which
+  // case a signup must refuse rather than write a role no door may assign.
+  // Asked BEFORE the alpha code is spent and the domain claimed, so a refusal
+  // costs the caller neither.
+  const signupRole = assertAssignableRole(SIGNUP_ROLE, 'signup');
+  if (!signupRole.ok || signupRole.role !== SIGNUP_ROLE) {
+    console.error(`[Onboard] signup role ${JSON.stringify(SIGNUP_ROLE)} is not assignable (${signupRole.error || `rule returned ${JSON.stringify(signupRole.role)}`}) — refusing signup rather than writing it`);
+    return res.status(500).json({ error: 'Signup is misconfigured' });
+  }
+
   const usedAt = new Date();
   // Out here only because the catch needs it to release the code use, but
   // assigned as the try's FIRST statement: nothing that could throw runs
@@ -263,7 +278,7 @@ async function signup(req, res) {
       name,
       email: signupEmail,
       hashedPassword,
-      memberships: [{ entityDomain: claimDomain, roles: ['owner'], permissions: [] }],
+      memberships: [{ entityDomain: claimDomain, roles: [signupRole.role], permissions: [] }],
     });
     // From here on a throw has to hand the domain back, not just the code use.
     createdUserId = user._id;

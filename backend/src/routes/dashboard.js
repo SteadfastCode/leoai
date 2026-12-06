@@ -653,7 +653,12 @@ router.patch('/entities/:domain/team/:userId', requireAuth(PERMISSIONS.USERS_MAN
       }
     }
 
-    membership.roles = [role];
+    // The verdict's role, not the raw body's, so every role written into a
+    // membership anywhere in this backend comes off an `assertAssignableRole`
+    // answer (LEO-127). Identical value here — the rule returns the string it
+    // was given once a role is present, and a missing one 400s above — so this
+    // changes nothing but which variable is trusted.
+    membership.roles = [roleCheck.role];
     await member.save();
     recordAudit(req, 'team.role_change', { domain, details: { userId, role } });
     res.json({ _id: member._id, name: member.name, email: member.email, roles: membership.roles });
