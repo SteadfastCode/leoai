@@ -192,7 +192,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
   a second $10/mo add-on subscription (and conversely a comped entity gets 409 'already active'
   and can never actually subscribe, while cancel 400s for lack of a subscription id). Its fix is
   in a path routine runs may not change, so it waits for an interactive session.
-- [ ] **(LEO-128) citeAnchor never uses the absorbed anchor when the receiving chunk has its own [H2] header, so th…**
+- [x] **(LEO-128) citeAnchor never uses the absorbed anchor when the receiving chunk has its own [H2] header, so th…**
   Found by the grader of LEO-102 (medium, backend/src/services/rag.js:40). citeAnchor never uses
   the absorbed anchor when the receiving chunk has its own [H2] header, so the headline failure
   the item describes — a retrieval hit on the appended trailing text deep-linking to the
