@@ -290,3 +290,62 @@ test('H — an absorbed anchor is the cited one when the receiving chunk has no 
   assert.equal(packContext([chunks[0]], 6000).sources[0].url, VISIT_URL);
   assertContiguous(chunks);
 });
+
+// ── The cited anchor follows the query (LEO-128) ───────────────────────────────────────
+//
+// `extraAnchors` made the absorbed anchor addressable. LEO-102's citation rule then never
+// reached it unless the receiving chunk had no heading of its own — case H and nothing
+// else — so for G and D the headline failure stood: a visitor whose answer came from the
+// absorbed tail was still deep-linked to the section BEFORE it. The query is what says
+// which of a chunk's sections the hit was for, so packContext takes it and ragAnchor
+// scores the chunk's headings against it (see backend/test/rag-anchor.test.js for the
+// chooser's own tests). No query at all, or one matching nothing, cites exactly what
+// cases F, G and H above already assert.
+
+test('I — a hit on the absorbed section is cited as the absorbed section', () => {
+  const text = ['[H1] Visiting Us', `[H2#welcome] ${H2_A}`, SEC_A_LONG, `[H2#office] ${H2_B}`, SEC_B].join('\n\n');
+  const last = chunkText(text, VISIT_URL).at(-1);
+  assert.deepEqual(last.extraAnchors, ['office'], 'case G shape: the absorbed anchor rides along');
+
+  // The absorbed heading matched the question. On main this is `#welcome` — the chunk has
+  // a [H2] line of its own in the header, so `sectionAnchor` won regardless of the query.
+  assert.equal(
+    packContext([last], 6000, 'how do I get in touch with the office?').sources[0].url,
+    `${VISIT_URL}#office`,
+  );
+  // Neither heading mentions the flagpole, but the absorbed section's body does and the
+  // receiving chunk's does not.
+  assert.equal(packContext([last], 6000, 'where is the flagpole?').sources[0].url, `${VISIT_URL}#office`);
+  // The receiving chunk's own heading matched: unchanged.
+  assert.equal(
+    packContext([last], 6000, 'what do you believe about welcome?').sources[0].url,
+    `${VISIT_URL}#welcome`,
+  );
+  // Nothing matched: unchanged, and identical to passing no query at all (case G).
+  assert.equal(packContext([last], 6000, 'what is the wifi password?').sources[0].url, `${VISIT_URL}#welcome`);
+  assert.equal(packContext([last], 6000).sources[0].url, `${VISIT_URL}#welcome`);
+});
+
+test('J — the merge path picks by heading too, which is the case LEO-102 never changed', () => {
+  // Case D: one chunk, both headings in its header block, 'office' in extraAnchors.
+  const chunks = chunkText(
+    ['[H1] Visiting Us', `[H2#welcome] ${H2_A}`, SEC_A, `[H2#office] ${H2_B}`, SEC_B].join('\n\n'),
+    VISIT_URL,
+  );
+  assert.equal(chunks.length, 1);
+  assert.deepEqual(chunks[0].extraAnchors, ['office']);
+
+  assert.equal(
+    packContext(chunks, 6000, 'how do I get in touch with the office?').sources[0].url,
+    `${VISIT_URL}#office`,
+  );
+  assert.equal(
+    packContext(chunks, 6000, 'what do you believe about welcome?').sources[0].url,
+    `${VISIT_URL}#welcome`,
+  );
+  // Both headings are in the header and their paragraphs run together, so nothing in the
+  // body says where one section ends: a heading tie falls back to the leading section,
+  // which is what the bulk of the chunk is. Only the absorption path (case I) can do
+  // better, because only there is the boundary written down.
+  assert.equal(packContext(chunks, 6000, 'where is the flagpole?').sources[0].url, `${VISIT_URL}#welcome`);
+});
