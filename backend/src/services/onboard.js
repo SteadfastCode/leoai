@@ -70,6 +70,48 @@ function normalizeDomain(raw) {
   return host;
 }
 
+/**
+ * The fields a signup cannot proceed without, checked for PRESENCE and TYPE
+ * before anything derives a value from them.
+ *
+ * The route used to test truthiness alone — `if (!name || !email || ...)` —
+ * and then call `email.trim()` and `String(alphaCode)` OUTSIDE its try/catch.
+ * A non-string that is merely truthy (`{"email": 42}`, `{"email": ["a@b.c"]}`,
+ * `{"alphaCode": {"toString": "x"}}`) therefore threw a TypeError in the
+ * synchronous prelude of an async Express 4 handler. Express 4 does not catch
+ * a rejected handler and backend/index.js installs no `unhandledRejection`
+ * handler, so a single unauthenticated malformed POST /auth/onboard took the
+ * whole backend process down. Malformed input is a 400; it is never a restart
+ * (LEO-154).
+ *
+ * Returns the same `{ ok, status, error, reason }` shape as the other rules
+ * here, and like them it never throws — pass it whatever arrived as a body.
+ */
+const REQUIRED_FIELDS = ['name', 'email', 'password', 'alphaCode', 'domain'];
+const REQUIRED = 'name, email, password, alphaCode, and domain are required';
+
+function fieldCheck(body) {
+  const sent = body && typeof body === 'object' ? body : {};
+
+  for (const field of REQUIRED_FIELDS) {
+    const value = sent[field];
+
+    if (typeof value === 'string') {
+      // Whitespace-only is the same as absent for every one of these: each is
+      // either trimmed before use or an identity that must not be blank.
+      if (value.trim()) continue;
+      return { ok: false, status: 400, error: REQUIRED, reason: `${field}-blank` };
+    }
+    if (value === undefined || value === null) {
+      return { ok: false, status: 400, error: REQUIRED, reason: `${field}-missing` };
+    }
+    // A number, boolean, array or object: the caller's bug, answered as one.
+    return { ok: false, status: 400, error: `${field} must be text`, reason: `${field}-type` };
+  }
+
+  return { ok: true };
+}
+
 // Deliberately one message for both reasons: which of the two is true tells an
 // unauthenticated caller something about an entity it has no business knowing.
 // The reason is on the log line instead.
@@ -131,9 +173,11 @@ function codeConsumeFilter(code, now = new Date()) {
 
 module.exports = {
   normalizeDomain,
+  fieldCheck,
   claimCheck,
   describeCodeRefusal,
   codeConsumeFilter,
   debug,
   CLAIMED,
+  REQUIRED,
 };
