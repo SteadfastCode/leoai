@@ -25,6 +25,7 @@ const {
   claimCheck,
   describeCodeRefusal,
   codeConsumeFilter,
+  CLAIMED,
   debug: onboardDebug,
 } = require('../services/onboard');
 
@@ -90,6 +91,25 @@ async function releaseAlphaCode(codeId, email, usedAt) {
   }
 }
 
+// Undo the domain claim taken by a signup that then failed (LEO-155). Inserting
+// the Entity IS the claim, and it is taken before the User exists, so anything
+// that throws after it would otherwise leave the domain held by an account that
+// was never finished — permanently unclaimable, since the claim check refuses
+// every retry. Both documents belong to this request alone: the unique index on
+// `Entity.domain` means the document under that domain is the one this request
+// inserted, and `userId` is only ever the User it created for it. The User goes
+// first — a loginable owner is the worse half to leave behind.
+async function releaseDomainClaim(domain, userId) {
+  try {
+    if (userId) await User.deleteOne({ _id: userId });
+    await Entity.deleteOne({ domain });
+    onboardDebug('light', `released claim on ${domain} — source: signup did not complete (user=${userId || 'none'})`);
+  } catch (err) {
+    // Never mask the original failure with a bookkeeping one.
+    console.error('[Onboard] failed to release domain claim', err.message);
+  }
+}
+
 // POST /auth/onboard — alpha signup: spend the code, claim the domain, create
 // user + entity membership, return tokens
 router.post('/onboard', async (req, res) => {
@@ -119,6 +139,10 @@ router.post('/onboard', async (req, res) => {
   // before the handler is inside something that can answer 500 (LEO-154).
   let signupEmail = '';
   let consumed = null;
+  // The two documents a failure after the domain claim has to hand back
+  // (LEO-155): the Entity this request inserted, and the User it created for it.
+  let claimed = false;
+  let createdUserId = null;
 
   try {
     signupEmail = email.trim();
@@ -140,10 +164,12 @@ router.post('/onboard', async (req, res) => {
     }
     onboardDebug('normal', `alpha code consumed for ${claimDomain} (useCount=${consumed.useCount})`);
 
-    // Nothing has been created yet: a domain somebody already holds is refused
-    // before a User, an Entity, a membership or a token exists for it. The
-    // `$set` below would otherwise rewrite the live `ownerEmail` that every
-    // handoff and quota alert is sent to, and hand `owner` to the caller.
+    // A first, CHEAP refusal: a domain somebody already holds is turned away
+    // with a message naming the invite flow, before the ~250ms of bcrypt below,
+    // and this is the only check that can see a domain held by a membership
+    // whose Entity document is gone. It is a pair of reads, so it is not the
+    // claim — two signups naming the same unclaimed domain both pass it. The
+    // claim is the Entity insert further down (LEO-155).
     const claim = claimCheck({
       entityExists: !!(await Entity.exists({ domain: claimDomain })),
       memberExists: !!(await User.exists({ 'memberships.entityDomain': claimDomain })),
@@ -161,6 +187,63 @@ router.post('/onboard', async (req, res) => {
       return res.status(409).json({ error: 'Email already registered' });
     }
 
+    // Create the Entity NOW, not after the first scrape succeeds (LEO-022):
+    // handoff SMS/email and quota warnings read ownerEmail/ownerPhone off the
+    // Entity, and a failed first crawl must not leave the account with no
+    // Entity at all. The scrape's own upsert later only sets name/timezone/
+    // lastScrapedAt, so nothing here gets clobbered.
+    //
+    // This insert is also the CLAIM, which is why it runs BEFORE the ~250ms of
+    // bcrypt and the User.create instead of after them (LEO-155). The reads
+    // above cannot claim anything: two signups naming the same unclaimed domain
+    // both passed them, and the loser's upsert then hit the unique index on
+    // `domain` — a 500 raised only after it had already created a User holding
+    // `roles: ['owner']` for the winner's domain. That User was never deleted,
+    // so the winner's entity — its conversations, settings and billing — had a
+    // second, loginable owner. Insert-first costs the loser nothing but a 409.
+    //
+    // `$setOnInsert` ONLY, with the timestamps written by hand so Mongoose adds
+    // no `$set: { updatedAt }` of its own: whichever way the loser loses — its
+    // upsert matching the winner's document, or a dead heat raising E11000 on
+    // the unique index — it must not write one field of an entity it does not
+    // own. Nothing else about the inserted document changes.
+    const phone = typeof ownerPhone === 'string' ? ownerPhone.trim() : '';
+    const channels = Array.isArray(quotaAlertChannels)
+      ? quotaAlertChannels.filter((c) => c === 'email' || c === 'sms')
+      : null;
+    const insert = {
+      ownerEmail: signupEmail,
+      createdAt: usedAt,
+      updatedAt: usedAt,
+      ...(phone && { ownerPhone: phone }),
+      ...(channels && channels.length && { quotaAlertChannels: channels }),
+    };
+    if (typeof businessName === 'string' && businessName.trim()) {
+      insert.name = businessName.trim();
+    }
+
+    let claimReason = '';
+    try {
+      const held = await Entity.findOneAndUpdate(
+        { domain: claimDomain },
+        { $setOnInsert: insert },
+        { upsert: true, new: false, timestamps: false },
+      );
+      // A null pre-image is the insert — this request is the one that took it.
+      claimed = !held;
+      if (held) claimReason = 'claim-matched (an Entity for the domain appeared between the read above and this insert)';
+    } catch (err) {
+      if (err?.code !== 11000) throw err;
+      // Both upserts decided to insert; the unique index let exactly one land.
+      claimReason = 'claim-duplicate-key (a concurrent signup inserted the same domain in the same tick)';
+    }
+    if (!claimed) {
+      await releaseAlphaCode(consumed._id, signupEmail, usedAt);
+      onboardDebug('light', `refused ${claimDomain} — reason: ${claimReason}`);
+      return res.status(409).json({ error: CLAIMED });
+    }
+    onboardDebug('normal', `claimed ${claimDomain} for ${signupEmail} (Entity inserted)`);
+
     const hashedPassword = await bcrypt.hash(password, 12);
     const user = await User.create({
       name,
@@ -168,29 +251,8 @@ router.post('/onboard', async (req, res) => {
       hashedPassword,
       memberships: [{ entityDomain: claimDomain, roles: ['owner'], permissions: [] }],
     });
-
-    // Create the Entity NOW, not after the first scrape succeeds (LEO-022):
-    // handoff SMS/email and quota warnings read ownerEmail/ownerPhone off the
-    // Entity, and a failed first crawl must not leave the account with no
-    // Entity at all. The scrape's own upsert later only sets name/timezone/
-    // lastScrapedAt, so nothing here gets clobbered. The reverse direction —
-    // this upsert landing on a populated document — is what the claim check
-    // above now rules out; the upsert only ever inserts.
-    const phone = typeof ownerPhone === 'string' ? ownerPhone.trim() : '';
-    const channels = Array.isArray(quotaAlertChannels)
-      ? quotaAlertChannels.filter((c) => c === 'email' || c === 'sms')
-      : null;
-    const entityUpdate = {
-      $set: {
-        ownerEmail: signupEmail,
-        ...(phone && { ownerPhone: phone }),
-        ...(channels && channels.length && { quotaAlertChannels: channels }),
-      },
-    };
-    if (typeof businessName === 'string' && businessName.trim()) {
-      entityUpdate.$setOnInsert = { name: businessName.trim() };
-    }
-    await Entity.findOneAndUpdate({ domain: claimDomain }, entityUpdate, { upsert: true });
+    // From here on a throw has to hand the domain back, not just the code use.
+    createdUserId = user._id;
 
     const accessToken  = signAccessToken(user);
     const refreshToken = signRefreshToken(user);
@@ -200,6 +262,7 @@ router.post('/onboard', async (req, res) => {
     onboardDebug('normal', `signup accepted: ${JSON.stringify(domain)} -> ${claimDomain}`);
     res.status(201).json({ accessToken, refreshToken, user: safeUser(user) });
   } catch (err) {
+    if (claimed) await releaseDomainClaim(claimDomain, createdUserId);
     if (consumed) await releaseAlphaCode(consumed._id, signupEmail, usedAt);
     res.status(500).json({ error: err.message });
   }
