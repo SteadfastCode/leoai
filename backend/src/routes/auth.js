@@ -21,6 +21,7 @@ const { hashResetToken } = require('../services/resetToken');
 const { assertAssignableRole } = require('../services/team');
 const {
   normalizeDomain,
+  fieldCheck,
   claimCheck,
   describeCodeRefusal,
   codeConsumeFilter,
@@ -93,8 +94,15 @@ async function releaseAlphaCode(codeId, email, usedAt) {
 // user + entity membership, return tokens
 router.post('/onboard', async (req, res) => {
   const { name, email, password, alphaCode, domain, businessName, ownerPhone, quotaAlertChannels } = req.body;
-  if (!name || !email || !password || !alphaCode || !domain) {
-    return res.status(400).json({ error: 'name, email, password, alphaCode, and domain are required' });
+
+  // Presence AND type, before anything derives a value from any of them. A
+  // truthiness check alone let `{"email": 42}` reach `email.trim()` in this
+  // handler's synchronous prelude, and a TypeError there is an unhandled
+  // rejection that kills the process rather than a 400 (LEO-154).
+  const fields = fieldCheck(req.body);
+  if (!fields.ok) {
+    onboardDebug('verbose', `rejected signup body (reason=${fields.reason})`);
+    return res.status(fields.status).json({ error: fields.error });
   }
 
   // The domain is the entity's identity — `entityDomain` strings are compared
@@ -105,12 +113,17 @@ router.post('/onboard', async (req, res) => {
     return res.status(400).json({ error: 'domain must be a website domain, e.g. example.com' });
   }
 
-  const codeValue = String(alphaCode).trim();
-  const signupEmail = email.trim();
   const usedAt = new Date();
+  // Out here only because the catch needs it to release the code use, but
+  // assigned as the try's FIRST statement: nothing that could throw runs
+  // before the handler is inside something that can answer 500 (LEO-154).
+  let signupEmail = '';
   let consumed = null;
 
   try {
+    signupEmail = email.trim();
+    const codeValue = alphaCode.trim();
+
     // Spend the alpha code FIRST, in one conditional update. The cap used to be
     // read here and written after the user, the entity and the tokens: two
     // signups in the same tick both passed a `maxUses: 1` check, and a throw in
