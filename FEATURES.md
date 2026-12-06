@@ -192,7 +192,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
   a second $10/mo add-on subscription (and conversely a comped entity gets 409 'already active'
   and can never actually subscribe, while cancel 400s for lack of a subscription id). Its fix is
   in a path routine runs may not change, so it waits for an interactive session.
-- [ ] **(LEO-127) The same escalation remains open through a third, unauthenticated door: POST /auth/register (publ…**
+- [x] **(LEO-127) The same escalation remains open through a third, unauthenticated door: POST /auth/register (publ…**
   Found by the grader of LEO-106 (high, backend/src/routes/auth.js:33). The same escalation
   remains open through a third, unauthenticated door: `POST /auth/register` (public, mounted at
   backend/index.js:40) takes `role` straight off the body (`const assignedRole = role || 'owner'`)
