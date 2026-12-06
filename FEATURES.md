@@ -177,7 +177,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [ ] **(LEO-155) The domain claim is still check-then-act: claimCheck reads Entity.exists/User.exists, then ~250ms…**
+- [x] **(LEO-155) The domain claim is still check-then-act: claimCheck reads Entity.exists/User.exists, then ~250ms…**
   Found by the grader of LEO-108 (medium, backend/src/routes/auth.js:134). The domain claim is
   still check-then-act: `claimCheck` reads `Entity.exists`/`User.exists`, then ~250ms of
   bcrypt(12) and `User.create` run before the Entity upsert. Two concurrent signups naming the
