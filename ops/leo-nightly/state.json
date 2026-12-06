@@ -76,7 +76,7 @@
     "LEO-155": {
       "order": 5,
       "title": "The domain claim is still check-then-act: claimCheck reads Entity.exists/User.exists, then ~250ms…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-155",

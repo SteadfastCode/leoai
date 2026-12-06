@@ -177,16 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-155) The domain claim is still check-then-act: claimCheck reads Entity.exists/User.exists, then ~250ms…**
-  Found by the grader of LEO-108 (medium, backend/src/routes/auth.js:134). The domain claim is
-  still check-then-act: `claimCheck` reads `Entity.exists`/`User.exists`, then ~250ms of
-  bcrypt(12) and `User.create` run before the Entity upsert. Two concurrent signups naming the
-  same unclaimed domain both pass the check; the loser's upsert hits the unique index on
-  `Entity.domain` (E11000) → 500, but its `User` with `roles: ['owner']` for that domain was
-  already created and is never deleted, leaving a second, loginable owner on the winner's entity
-  (conversations, settings, billing). The new comment "Nothing has been created yet… the upsert
-  only ever inserts" is false under concurrency, while the alpha-code consume in the same block
-  was made atomic precisely for this class of race.
 - [ ] **(LEO-156) The item's promise that a stranger cannot claim a domain someone else owns is not achieved: POST…**
   Found by the grader of LEO-108 (high, backend/src/routes/auth.js:40). The item's promise that a
   stranger cannot claim a domain someone else owns is not achieved: `POST /auth/register`, public
@@ -862,6 +852,16 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-155) The domain claim is still check-then-act: claimCheck reads Entity.exists/User.exists, then ~250ms…** (routine 2026-12-05, f389f3c)
+  Found by the grader of LEO-108 (medium, backend/src/routes/auth.js:134). The domain claim is
+  still check-then-act: `claimCheck` reads `Entity.exists`/`User.exists`, then ~250ms of
+  bcrypt(12) and `User.create` run before the Entity upsert. Two concurrent signups naming the
+  same unclaimed domain both pass the check; the loser's upsert hits the unique index on
+  `Entity.domain` (E11000) → 500, but its `User` with `roles: ['owner']` for that domain was
+  already created and is never deleted, leaving a second, loginable owner on the winner's entity
+  (conversations, settings, billing). The new comment "Nothing has been created yet… the upsert
+  only ever inserts" is false under concurrency, while the alpha-code consume in the same block
+  was made atomic precisely for this class of race.
 - [x] **(LEO-154) const signupEmail = email.trim() sits OUTSIDE the try/catch, so a non-string email (e.g.** (routine 2026-12-05, 8270137)
   Found by the grader of LEO-108 (high, backend/src/routes/auth.js:109). `const signupEmail =
   email.trim()` sits OUTSIDE the try/catch, so a non-string `email` (e.g. `{"email": 42}` or
