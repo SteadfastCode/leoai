@@ -24,6 +24,16 @@
 // 403 at acceptance for an invite that was minted (or hand-seeded) before the
 // first guard existed.
 //
+// Three doors is the count of TEAM doors, and it was never the count of doors
+// that write a role: the public signup pair (`POST /auth/onboard` and `POST
+// /auth/register`, one `signup()` since LEO-156) is a fourth, and it wrote
+// `roles: ['owner']` without consulting this rule at all. /register also took
+// `role` off an unauthenticated body, which was the same escalation in ONE
+// request rather than two — closed in LEO-156, covered by
+// test/register-door.test.js. That the rule is now genuinely called by every
+// door that writes a role, this suite's header included, is asserted in
+// test/role-doors.test.js (LEO-127).
+//
 // The REAL middleware/auth is used — real User documents, real signed tokens,
 // real permission gate — because the escalation path being closed runs through
 // an account that legitimately holds USERS_MANAGE. Only the outbound email and

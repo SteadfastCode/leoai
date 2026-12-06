@@ -18,6 +18,8 @@
  * check above is trivially sidestepped by typing the same site differently.
  */
 
+const { assertAssignableRole, SIGNUP_ROLE } = require('./team');
+
 // Debug tiers — ONBOARD_LOG_LEVEL = off | light | normal | verbose:
 //   light (default) one line per REFUSAL and per code RELEASE, naming the
 //                   reason that produced it and the domain that asked. A
@@ -130,9 +132,10 @@ function claimCheck({ entityExists, memberExists } = {}) {
   return { ok: true };
 }
 
-// The legacy door's own message. `role` is not a thing a signup chooses — the
-// account a signup creates owns the domain it claims, and every other role is
-// handed out by somebody who already holds the entity.
+// The legacy door's own message, and the ONLY part of its role rule that is
+// this door's rather than the shared one's: `role` is not a thing a signup
+// chooses. Whether a role may be held at all is services/team.js's call and is
+// not restated here (LEO-127) — this says only that a signup does not pick.
 const ROLE_NOT_CHOSEN =
   'role cannot be chosen at signup. Ask the entity owner to invite you from Settings → Team.';
 
@@ -152,10 +155,17 @@ const ROLE_NOT_CHOSEN =
  *   - It accepted a `role` off the body and wrote it verbatim, which is how
  *     `role: 'superadmin'` was self-assignable in ONE unauthenticated request
  *     (`isSuperAdmin()` is true when ANY membership for ANY domain holds that
- *     string). Signup writes `owner` and nothing else, so the only `role` this
- *     door still accepts is an absent one or that same `owner` — a value that
+ *     string). Signup writes `SIGNUP_ROLE` and nothing else, so the only `role`
+ *     this door still accepts is an absent one or that same value — a role that
  *     changes nothing. Anything else is refused BY NAME rather than quietly
  *     ignored, so a caller asking for a role it will not get hears about it.
+ *
+ *     The verdict on whether a named role may be held at ALL comes from
+ *     `assertAssignableRole` in services/team.js, the one rule every door that
+ *     writes a role runs, rather than from a second copy of it living here
+ *     (LEO-127). This door only narrows that verdict afterwards. Two private
+ *     copies of a role rule drifting apart is exactly how LEO-106 and LEO-156
+ *     happened, and the copy that was here would have been a third.
  *
  * Pure, and never throws: pass it whatever arrived as a body. Returns
  * `{ ok: true, body }` with the body to forward, or the usual
@@ -170,11 +180,26 @@ function registerDoorCheck(body) {
       debug('light', 'refused register door — source: role is not text');
       return { ok: false, status: 400, error: 'role must be text', reason: 'role-type' };
     }
-    if (role === 'superadmin') {
-      debug('light', "refused register door — source: role 'superadmin' is never assignable");
-      return { ok: false, status: 403, error: 'superadmin cannot be assigned', reason: 'superadmin' };
+    // The shared rule first, so this door cannot be the one that accepts a role
+    // the team routes refuse. `superadmin` is refused here BY NAME because it
+    // is itself a ROLE_PRESETS key, and that naming is the shared rule's — a
+    // 403 rather than a 400, since it is never assignable by anybody, as
+    // opposed to merely not a signup's to pick.
+    const verdict = assertAssignableRole(role, 'register door');
+    if (!verdict.ok) {
+      // Which refusal it was comes off the verdict, so the role that is never
+      // assignable is named in services/team.js and nowhere else.
+      const never = verdict.reason === 'never-assignable';
+      debug('light', `refused register door — source: services/team.js refused role ${JSON.stringify(role)} (${verdict.error})`);
+      return {
+        ok: false,
+        status: never ? 403 : 400,
+        error: never ? verdict.error : ROLE_NOT_CHOSEN,
+        reason: never ? 'never-assignable' : 'role-not-owner',
+      };
     }
-    if (role !== 'owner') {
+    // Then this door's own, narrower rule.
+    if (verdict.role !== SIGNUP_ROLE) {
       debug('light', `refused register door — source: role ${JSON.stringify(role)} is not a signup's to choose`);
       return { ok: false, status: 400, error: ROLE_NOT_CHOSEN, reason: 'role-not-owner' };
     }

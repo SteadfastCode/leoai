@@ -70,7 +70,10 @@ test("registerDoorCheck refuses 'superadmin' by name", () => {
   const r = registerDoorCheck({ entityDomain: 'example.com', role: 'superadmin' });
   assert.equal(r.ok, false);
   assert.equal(r.status, 403);
-  assert.equal(r.reason, 'superadmin');
+  // The reason names WHY, not which role: the verdict this door now forwards
+  // comes from services/team.js, which is the one place the role is named
+  // (LEO-127). See test/role-doors.test.js.
+  assert.equal(r.reason, 'never-assignable');
   assert.match(r.error, /superadmin/);
 });
 
@@ -322,6 +325,42 @@ test('POST /auth/register is the hardened door', async (t) => {
     });
     assert.equal(r.status, 409);
     assert.equal(await User.countDocuments({ email: 'cross@example.com' }), 0);
+  });
+
+  await t.test('neither signup door produces a superadmin, after every attempt above', async () => {
+    // The end-to-end sweep. invite-role.test.js has one too, but every attempt
+    // in that suite goes through the invite path, so it says nothing about the
+    // doors in this file (LEO-127). Both of them are probed here — /register,
+    // which took `role` off the body, and /onboard, which never did but lands
+    // in the same `signup()` and writes the same membership.
+    for (const route of ['register', 'onboard']) {
+      const r = await post(route, {
+        name: 'Climber',
+        email: `sweep-${route}@example.com`,
+        password: 'longenough1',
+        alphaCode: 'ALPHA-OPEN',
+        // Both field names, so neither door can be the one that reads the other.
+        entityDomain: `sweep-${route}.example.com`,
+        domain: `sweep-${route}.example.com`,
+        role: 'superadmin',
+      });
+      // /onboard reads no `role` at all, so an extra field is ignored and the
+      // signup succeeds; /register refuses it by name. Either way the point is
+      // what landed in the database, asserted below.
+      assert.ok([201, 403].includes(r.status), `${route} answered ${r.status}`);
+    }
+
+    const supers = await User.find({ 'memberships.roles': 'superadmin' }).lean();
+    assert.deepEqual(
+      supers.map((u) => u.email),
+      [],
+      'no account created through either signup door holds superadmin anywhere',
+    );
+    // And the accounts that DID get created hold exactly the one role signup
+    // writes — nothing was carried over from the body.
+    const onboarded = await User.findOne({ email: 'sweep-onboard@example.com' }).lean();
+    assert.ok(onboarded, '/onboard still works with a stray role field present');
+    assert.deepEqual(onboarded.memberships.map((m) => m.roles), [['owner']]);
   });
 
   await mongoose.disconnect();
