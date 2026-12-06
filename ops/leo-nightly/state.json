@@ -76,7 +76,7 @@
     "LEO-156": {
       "order": 5,
       "title": "The item's promise that a stranger cannot claim a domain someone else owns is not achieved: POST…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-156",

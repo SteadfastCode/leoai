@@ -177,14 +177,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 ## Proposed
 
-- [x] **(LEO-156) The item's promise that a stranger cannot claim a domain someone else owns is not achieved: POST…**
-  Found by the grader of LEO-108 (high, backend/src/routes/auth.js:40). The item's promise that a
-  stranger cannot claim a domain someone else owns is not achieved: `POST /auth/register`, public
-  and unauthenticated in the same file and mounted at backend/index.js:40, takes `entityDomain`
-  and `role` straight from the body and writes `memberships: [{ entityDomain, roles: [role ||
-  'owner'] }]` with no alpha code, no claim check and no role whitelist — so the LEO-108 guard on
-  /onboard is bypassable (and `role: 'superadmin'` is self-assignable). Pre-existing rather than
-  introduced here, but it leaves the fixed boundary wide open.
 - [ ] **(LEO-157) The item explicitly requires the billing.js fallback to become 'weekly', but GET /api/billing/:do…** [needs-human]
   Found by the grader of LEO-134 (medium, backend/src/routes/billing.js:55). The item explicitly
   requires the billing.js fallback to become 'weekly', but GET /api/billing/:domain still returns
@@ -852,6 +844,14 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-156) The item's promise that a stranger cannot claim a domain someone else owns is not achieved: POST…** (routine 2026-12-05, 5e3f32d)
+  Found by the grader of LEO-108 (high, backend/src/routes/auth.js:40). The item's promise that a
+  stranger cannot claim a domain someone else owns is not achieved: `POST /auth/register`, public
+  and unauthenticated in the same file and mounted at backend/index.js:40, takes `entityDomain`
+  and `role` straight from the body and writes `memberships: [{ entityDomain, roles: [role ||
+  'owner'] }]` with no alpha code, no claim check and no role whitelist — so the LEO-108 guard on
+  /onboard is bypassable (and `role: 'superadmin'` is self-assignable). Pre-existing rather than
+  introduced here, but it leaves the fixed boundary wide open.
 - [x] **(LEO-155) The domain claim is still check-then-act: claimCheck reads Entity.exists/User.exists, then ~250ms…** (routine 2026-12-05, f389f3c)
   Found by the grader of LEO-108 (medium, backend/src/routes/auth.js:134). The domain claim is
   still check-then-act: `claimCheck` reads `Entity.exists`/`User.exists`, then ~250ms of
