@@ -44,6 +44,7 @@ const express = require('express');
 
 const authRouter = require('../src/routes/auth');
 const User = require('../src/models/User');
+const Code = require('../src/models/Code');
 const { hashResetToken } = require('../src/services/resetToken');
 
 // sha256('leoai-reset-token'), computed independently of the implementation.
@@ -97,13 +98,20 @@ test('the reset flow stores a digest and still accepts the emailed token', async
   const OLD_PASSWORD = 'oldpassword1';
   const NEW_PASSWORD = 'newpassword1';
 
+  // This fixture goes through the signup door, which since LEO-156 is the same
+  // guarded one for /register as for /onboard: an alpha code is spent and the
+  // domain is claimed. Nothing about the reset flow below depends on that —
+  // only on there being an account with a password and one refresh token.
+  await Code.create({ code: 'ALPHA-RESET', type: 'alpha', active: true, maxUses: null });
+
   const registered = await post('register', {
     name: 'Reset Test',
     email: EMAIL,
     password: OLD_PASSWORD,
     entityDomain: 'reset.example.com',
+    alphaCode: 'ALPHA-RESET',
   });
-  assert.equal(registered.status, 201);
+  assert.equal(registered.status, 201, await registered.text());
 
   let emailedToken;
   let storedToken;
