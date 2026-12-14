@@ -379,11 +379,15 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
   (`backend/src/routes/chat.js:24`) passes `req.query.domain` straight into `Entity.findOne({ domain })`,
   and express's extended query parser turns `?domain[x]=1` into an object, which Mongoose rejects
   (measured on mongoose 8.23: `CastError: Cast to string failed for value "{ x: 1 }" … at path "domain"`).
-  An *array* throws the same way, not harmlessly: the guard in mongoose's `lib/cast/string.js` is
-  `value.toString && value.toString !== Object.prototype.toString && !Array.isArray(value)`, so
-  `?domain=a&domain=b` — which the same parser turns into `['a','b']` — is a *second* unauthenticated
-  crash vector on this one handler. One unauthenticated GET therefore restarts the container, dropping
-  every in-flight chat and the in-memory `activeScrapes` map a running crawl's live feed depends on.
+  One unauthenticated GET therefore restarts the container, dropping every in-flight chat and the
+  in-memory `activeScrapes` map a running crawl's live feed depends on. An *array* value casts fine
+  and an object does not: query casting never hands an array to `castString`, because
+  `mongoose/lib/cast.js:376` rewrites an array on a non-Buffer/non-Array path to `{ $in: [...] }` and
+  casts each element, so `?domain=a&domain=b` — which the same parser turns into `['a','b']` — casts
+  cleanly and answers normally; it is **not** a second crash vector. The
+  `value.toString && value.toString !== Object.prototype.toString && !Array.isArray(value)` guard in
+  `lib/cast/string.js:32` is reached only when casting a document, never a filter. Re-measured on the
+  installed mongoose 8.24.5 — do not write a test asserting that an array 400s (LEO-125).
   The other nine are authenticated but just as fatal: `routes/codes.js:12,21,43,53` (a non-ObjectId
   `:id` casts the same way), `routes/knowledge.js:69`, `routes/scrape.js:35,57,66,77`.
   Build a `routeError(res, scope, err)` helper in a new `backend/src/middleware/routeError.js` that logs
@@ -1835,7 +1839,11 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
   guard in `lib/cast/string.js` reads `value.toString && value.toString !== Object.prototype.toString &&
   !Array.isArray(value)` — an array throws `CastError` too. So `?domain=a&domain=b` is a *second*
   unauthenticated crash vector the item describes as harmless, and anyone encoding "array casts fine"
-  as an assertion gets a red test. (2) LEO-067 attributes the crash to "Node 24's default" while the
+  as an assertion gets a red test. **Correction (1) was itself wrong and LEO-125 reverted it: that
+  guard is only reached when casting a document, and `mongoose/lib/cast.js:376` rewrites an array
+  filter value to `{ $in: [...] }`, so `?domain=a&domain=b` casts cleanly. LEO-067's original wording
+  stands; the array crash vector does not exist and must not be re-filed.**
+  (2) LEO-067 attributes the crash to "Node 24's default" while the
   deployed runtime is pinned to `nodejs_20` in the root `nixpacks.toml`; the conclusion still holds —
   throw-on-unhandled-rejection has been the default since Node 15 — but a reader who checks the pin
   could wrongly dismiss the whole item. (3) LEO-064 opens its verify gate with "every banner names a
