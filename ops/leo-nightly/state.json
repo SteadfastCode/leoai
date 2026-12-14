@@ -112,10 +112,10 @@
     "LEO-130": {
       "order": 7,
       "title": "Both retry tests only pass because they stay inside the same cron hour while claiming otherwise:…",
-      "status": "claimed",
+      "status": "pending",
       "attempts": 1,
       "cluster": null,
-      "branch": "routine/item/LEO-130",
+      "branch": null,
       "dependsOn": [],
       "needsHuman": false,
       "proposed": false,
@@ -124,8 +124,8 @@
       "coldReview": false,
       "notBefore": null,
       "claimedAtUtc": "2026-12-14T23:26:36.211Z",
-      "runId": "2026-12-14T23:13:43.119Z",
-      "lastFail": null
+      "runId": null,
+      "lastFail": "failed"
     },
     "LEO-125": {
       "order": 8,
