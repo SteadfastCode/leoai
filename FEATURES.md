@@ -192,14 +192,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
   a second $10/mo add-on subscription (and conversely a comped entity gets 409 'already active'
   and can never actually subscribe, while cancel 400s for lack of a subscription id). Its fix is
   in a path routine runs may not change, so it waits for an interactive session.
-- [x] **(LEO-130) Both retry tests only pass because they stay inside the same cron hour while claiming otherwise:…**
-  Found by the grader of LEO-100 (medium, backend/test/weekly-digest.test.js:785). Both retry
-  tests only pass because they stay inside the same cron hour while claiming otherwise: line 785
-  is commented "An hourly tick an hour later" but uses MONDAY_13 + 60 * 1000 (one minute), and the
-  never-sent test at 791 asserts weeklyDigestDue(...) === true at MONDAY_13 + 60 * 1000 with the
-  comment "the first-run arm, not the gap guard, is what the retry meets" — with a real hourly
-  offset (MONDAY_13 + HOUR) the first returns 0 sends and the second returns false, so neither
-  test exercises the retry the production scheduler would actually produce.
 - [ ] **(LEO-125) Correction (1) replaces a true statement with a false one: in query casting mongoose does not han…**
   Found by the grader of LEO-080 (high, FEATURES.md:423). Correction (1) replaces a true statement
   with a false one: in query casting mongoose does not hand an array to `castString` at all —
@@ -806,6 +798,14 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Blocked Items
 
+- [ ] **(LEO-130) Both retry tests only pass because they stay inside the same cron hour while claiming otherwise:…** — blocked: already-done: LEO-129 (fecfaf9, PR #138) fixed both named retry tests; both now use MONDAY_13 + HOUR. 60/60 pass.
+  Found by the grader of LEO-100 (medium, backend/test/weekly-digest.test.js:785). Both retry
+  tests only pass because they stay inside the same cron hour while claiming otherwise: line 785
+  is commented "An hourly tick an hour later" but uses MONDAY_13 + 60 * 1000 (one minute), and the
+  never-sent test at 791 asserts weeklyDigestDue(...) === true at MONDAY_13 + 60 * 1000 with the
+  comment "the first-run arm, not the gap guard, is what the retry meets" — with a real hourly
+  offset (MONDAY_13 + HOUR) the first returns 0 sends and the second returns false, so neither
+  test exercises the retry the production scheduler would actually produce.
 - [ ] **(LEO-089) The free-tier quota gate runs before any isTest check, so once an entity reaches 100 messages the…** — blocked: needs-human: ATTEMPT 2 CONFIRMS ATTEMPT 1 — the fix IS the quota block, so a run may not ship it. Verified independently
   Found by the grader of LEO-040 (medium, backend/src/routes/chat.js:78). The free-tier quota gate
   runs before any `isTest` check, so once an entity reaches 100 messages the playground returns
