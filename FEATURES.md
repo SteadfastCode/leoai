@@ -192,7 +192,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
   a second $10/mo add-on subscription (and conversely a comped entity gets 409 'already active'
   and can never actually subscribe, while cancel 400s for lack of a subscription id). Its fix is
   in a path routine runs may not change, so it waits for an interactive session.
-- [ ] **(LEO-130) Both retry tests only pass because they stay inside the same cron hour while claiming otherwise:…**
+- [x] **(LEO-130) Both retry tests only pass because they stay inside the same cron hour while claiming otherwise:…**
   Found by the grader of LEO-100 (medium, backend/test/weekly-digest.test.js:785). Both retry
   tests only pass because they stay inside the same cron hour while claiming otherwise: line 785
   is commented "An hourly tick an hour later" but uses MONDAY_13 + 60 * 1000 (one minute), and the
