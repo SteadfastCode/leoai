@@ -18,6 +18,7 @@ const {
   runWeeklyDigestTick,
   MIN_GAP_MS,
   CATCHUP_MS,
+  RETRY_WINDOW_MS,
   WEEK_MS,
 } = require('../src/services/weeklyDigest');
 
@@ -214,12 +215,96 @@ test('a stamp in the future holds rather than sending', () => {
   assert.equal(d.reason, 'future-stamp');
 });
 
+// --- the retry arm (LEO-129) ------------------------------------------------
+// Rolling the claim back was not enough on its own: an hour later a restored
+// stamp is off-slot and inside the catch-up window, and a never-sent entity is
+// back to awaiting its slot with no stamp catch-up could ever measure. So a
+// failed send also writes weeklyDigestRetryUntil, and these are the cases that
+// marker may and may not override.
+
+test('a rolled-back stamp retries off-slot an hour later instead of waiting out catch-up', () => {
+  // Exactly the shape the tick leaves behind: last week's stamp restored, a
+  // deadline a day out. Tuesday 14:00 is neither the day nor the hour.
+  const e = entity({
+    lastWeeklyDigestAt: new Date(MONDAY_13 - 7 * DAY),
+    weeklyDigestRetryUntil: new Date(MONDAY_13 + RETRY_WINDOW_MS),
+  });
+  const d = weeklyDigestDecision(e, MONDAY_13 + HOUR);
+  assert.equal(d.due, true);
+  assert.equal(d.reason, 'retry');
+  assert.match(d.detail, /Monday 13:00 UTC/);
+
+  // Without the marker this same entity is exactly the 23h-of-silence case.
+  const unmarked = entity({ lastWeeklyDigestAt: new Date(MONDAY_13 - 7 * DAY) });
+  assert.equal(weeklyDigestDecision(unmarked, MONDAY_13 + HOUR).reason, 'off-schedule');
+});
+
+test('a never-sent entity retries off-slot, the one case catch-up can never reach', () => {
+  const e = entity({ weeklyDigestRetryUntil: new Date(MONDAY_13 + RETRY_WINDOW_MS) });
+  const d = weeklyDigestDecision(e, MONDAY_13 + HOUR);
+  assert.equal(d.due, true);
+  assert.equal(d.reason, 'retry');
+
+  // A week on and off-slot, with the marker expired, it is back to holding for
+  // its slot — never-sent plus a stale marker must not mail at any odd hour.
+  const stale = weeklyDigestDecision(e, MONDAY_13 + 7 * DAY + 5 * HOUR);
+  assert.equal(stale.due, false);
+  assert.equal(stale.reason, 'awaiting-first-slot');
+});
+
+test('the marker never overrides the gap guard or a future stamp', () => {
+  // A stamp that moved forward under the marker is a send that happened:
+  // whatever armed the retry, the week is served and must not go twice.
+  const fresh = entity({
+    lastWeeklyDigestAt: new Date(MONDAY_13 - HOUR),
+    weeklyDigestRetryUntil: new Date(MONDAY_13 + RETRY_WINDOW_MS),
+  });
+  assert.equal(weeklyDigestDecision(fresh, MONDAY_13 + 5 * HOUR).reason, 'gap-guard');
+
+  const future = entity({
+    lastWeeklyDigestAt: new Date(MONDAY_13 + 2 * DAY),
+    weeklyDigestRetryUntil: new Date(MONDAY_13 + RETRY_WINDOW_MS),
+  });
+  assert.equal(weeklyDigestDecision(future, MONDAY_13 + 5 * HOUR).reason, 'future-stamp');
+});
+
+test('an unreadable retry deadline is read as no retry, not as retry for ever', () => {
+  const e = entity({ weeklyDigestRetryUntil: 'not a date' });
+  assert.equal(weeklyDigestDue(e, MONDAY_13 + 5 * HOUR), false);
+  assert.equal(weeklyDigestDecision(e, MONDAY_13 + 5 * HOUR).reason, 'awaiting-first-slot');
+});
+
+test('a live marker still yields one send, not one an hour, once something sends', () => {
+  // The tick clears the marker in the claim; this is that contract read back
+  // through the pure decision — a cleared marker leaves the schedule intact.
+  let stamp = null;
+  let marker = new Date(MONDAY_13 + RETRY_WINDOW_MS);
+  let sends = 0;
+  // Two days of ticks — the whole retry window and a day past it, stopping
+  // short of the next Monday slot, which is a second week's digest and not a
+  // second copy of this one.
+  for (let h = 1; h <= 48; h++) {
+    const at = MONDAY_13 + h * HOUR;
+    if (weeklyDigestDue(entity({ lastWeeklyDigestAt: stamp, weeklyDigestRetryUntil: marker }), at)) {
+      sends++;
+      stamp = new Date(at);
+      marker = null;
+    }
+  }
+  assert.equal(sends, 1, 'the retry sends once, then the gap guard owns the week again');
+});
+
 test('every decision carries a reason and a detail naming the slot', () => {
   const cases = [
     entity(),
     entity({}, { enabled: false }),
     entity({ lastWeeklyDigestAt: new Date(MONDAY_13 - 8 * DAY) }),
     entity({ lastWeeklyDigestAt: new Date(MONDAY_13 - 60 * 1000) }),
+    entity({ weeklyDigestRetryUntil: new Date(MONDAY_13 + RETRY_WINDOW_MS) }),
+    entity({
+      lastWeeklyDigestAt: new Date(MONDAY_13 - 7 * DAY),
+      weeklyDigestRetryUntil: new Date(MONDAY_13 + RETRY_WINDOW_MS),
+    }),
   ];
   for (const e of cases) {
     const d = weeklyDigestDecision(e, MONDAY_13 + 5 * 60 * 60 * 1000);
@@ -665,7 +750,7 @@ test('one non-zero headline count still prints the headline', () => {
   assert.match(body, /0 visitor messages answered across 1 conversation/);
 });
 
-// --- runWeeklyDigestTick: claim, send, rollback (LEO-100) -------------------
+// --- runWeeklyDigestTick: claim, send, rollback, retry (LEO-100, LEO-129) ---
 // lastWeeklyDigestAt was stamped before the send and never put back, so one
 // transient Resend failure cost the owner the whole week: the day+hour match
 // plus MIN_GAP_MS makes a retry impossible until the next scheduled tick. The
@@ -745,6 +830,10 @@ function stampMs(doc) {
   return doc.lastWeeklyDigestAt == null ? null : new Date(doc.lastWeeklyDigestAt).getTime();
 }
 
+function retryMs(doc) {
+  return doc.weeklyDigestRetryUntil == null ? null : new Date(doc.weeklyDigestRetryUntil).getTime();
+}
+
 test('a sent digest keeps its claim, and a second tick in the same hour refuses to double-send', async () => {
   const model = fakeEntityModel([digestDoc()]);
   const sends = [];
@@ -781,25 +870,67 @@ test('a failed send releases the claim, and the next tick retries inside the sam
   assert.equal(await quietly(() => runWeeklyDigestTick(MONDAY_13, deps)), 0);
   assert.equal(attempts, 1);
   assert.equal(stampMs(model.docs[0]), before, 'the stamp this tick wrote is rolled back');
+  assert.equal(retryMs(model.docs[0]), MONDAY_13 + RETRY_WINDOW_MS, 'and the retry deadline is armed');
 
-  // An hourly tick an hour later, still inside the owner's own week.
-  assert.equal(await runWeeklyDigestTick(MONDAY_13 + 60 * 1000, deps), 1);
+  // A REAL hourly tick — `0 * * * *`, so the next one is an hour later and
+  // Tuesday 14:00 is nowhere near this entity's Monday 13:00 slot (LEO-129).
+  // The rolled-back stamp alone would read off-schedule here: ~7d+1h old is
+  // still inside the 8d catch-up window, so nothing would send for another 23h.
+  assert.equal(await runWeeklyDigestTick(MONDAY_13 + HOUR, deps), 1);
   assert.equal(attempts, 2);
-  assert.equal(stampMs(model.docs[0]), MONDAY_13 + 60 * 1000);
+  assert.equal(stampMs(model.docs[0]), MONDAY_13 + HOUR);
+  assert.equal(retryMs(model.docs[0]), null, 'the claim that sent clears the marker');
+});
+
+test('a send that keeps failing stops retrying when the window closes', async () => {
+  const model = fakeEntityModel([digestDoc()]);
+  let attempts = 0;
+  const deps = {
+    Entity: model,
+    collectStats: async () => activeWeek(),
+    send: async () => { attempts++; throw new Error('Resend 503'); },
+  };
+
+  // Hour 0 is the slot itself; hours 1 and 2 are retries off the marker.
+  for (const h of [0, 1, 2]) {
+    assert.equal(await quietly(() => runWeeklyDigestTick(MONDAY_13 + h * HOUR, deps)), 0);
+  }
+  assert.equal(attempts, 3);
+  // Each failure re-arms from its own tick, so the deadline moves with them.
+  assert.equal(retryMs(model.docs[0]), MONDAY_13 + 2 * HOUR + RETRY_WINDOW_MS);
+
+  // Past the deadline with no further failure to re-arm it, the entity is back
+  // on its schedule rather than emailing off-slot for ever.
+  const expired = { ...model.docs[0], weeklyDigestRetryUntil: new Date(MONDAY_13 + HOUR) };
+  const d = weeklyDigestDecision(expired, MONDAY_13 + 2 * HOUR);
+  assert.equal(d.due, false);
+  assert.equal(d.reason, 'off-schedule');
 });
 
 test('an entity that never sent is released back to never, not to this tick', async () => {
   const model = fakeEntityModel([digestDoc({ lastWeeklyDigestAt: null })]);
+  let attempts = 0;
   const deps = {
     Entity: model,
     collectStats: async () => activeWeek(),
-    send: async () => { throw new Error('Resend 503'); },
+    send: async () => {
+      attempts++;
+      if (attempts === 1) throw new Error('Resend 503');
+    },
   };
 
   assert.equal(await quietly(() => runWeeklyDigestTick(MONDAY_13, deps)), 0);
   assert.equal(stampMs(model.docs[0]), null);
-  // ...so the first-run arm, not the gap guard, is what the retry meets.
-  assert.equal(weeklyDigestDue(model.docs[0], MONDAY_13 + 60 * 1000), true);
+  assert.equal(retryMs(model.docs[0]), MONDAY_13 + RETRY_WINDOW_MS);
+
+  // The retry arm, not the first-run arm, is what the retry meets: an hour
+  // later it is off-slot, and with no stamp to measure against, catch-up can
+  // never apply — before LEO-129 the first digest was lost for the whole week.
+  assert.equal(weeklyDigestDue(model.docs[0], MONDAY_13 + HOUR), true);
+  assert.equal(weeklyDigestDecision(model.docs[0], MONDAY_13 + HOUR).reason, 'retry');
+  assert.equal(await runWeeklyDigestTick(MONDAY_13 + HOUR, deps), 1);
+  assert.equal(stampMs(model.docs[0]), MONDAY_13 + HOUR);
+  assert.equal(retryMs(model.docs[0]), null);
 });
 
 test('the release is matched on this tick\'s own claim, so a concurrent stamp survives', async () => {
@@ -818,6 +949,9 @@ test('the release is matched on this tick\'s own claim, so a concurrent stamp su
 
   assert.equal(await quietly(() => runWeeklyDigestTick(MONDAY_13, deps)), 0);
   assert.equal(stampMs(model.docs[0]), other.getTime());
+  // ...and no retry marker either: the week belongs to the tick that sent it,
+  // so this one must not arm an off-slot retry over the top of a finished send.
+  assert.equal(retryMs(model.docs[0]), null);
 });
 
 test('the tick filters the digest it sends through the entity\'s own do-not-relay list', async () => {

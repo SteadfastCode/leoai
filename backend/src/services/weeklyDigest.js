@@ -39,6 +39,17 @@
 // concurrent tick's stamp is never clobbered. Accepted trade: a send that
 // succeeded but reported an error is retried once.
 //
+// The rollback alone bought nothing, though (LEO-129). Restoring the previous
+// stamp puts the entity back exactly where it was, and where it was is OFF its
+// slot one hour later: a rolled-back slot-match send is then ~7d+1h old, inside
+// the 8d catch-up window, so the earliest retry was ~23h away — and for an
+// entity that had never sent, `last === null` returns at the first-run arm
+// before catch-up can apply at all, so the retry was a whole week away. So the
+// rollback also writes weeklyDigestRetryUntil, and a RETRY arm makes the entity
+// due on any tick before that instant. That marker is the only thing that lets
+// a digest go out off-slot inside its own week, and the next successful claim
+// clears it.
+//
 // Debug tiers — WEEKLY_DIGEST_LOG_LEVEL = off | light | normal | verbose:
 //   light (default) one line per entity decision, naming the REASON it was
 //                   taken or held — slot match, catch-up after N days, gap
@@ -80,6 +91,15 @@ const MIN_GAP_MS = 6 * DAY_MS;
 // same week twice is the one thing MIN_GAP_MS will not allow.
 const CATCHUP_MS = 8 * DAY_MS;
 
+// How long after a failed send the entity stays retryable on ANY hour's tick.
+// A day gives the mailer ~24 attempts and keeps every one of them inside the
+// week the digest reports on; past that the week is stale enough that the
+// catch-up arm (for an entity that has sent before) or the next slot (for one
+// that has not) is the honest place to pick it up. Bounded by time rather than
+// by an attempt count so nothing has to be stored but the deadline, and so an
+// entity whose marker is never cleared re-joins its schedule on its own.
+const RETRY_WINDOW_MS = DAY_MS;
+
 // How many "most asked" questions the body lists.
 const TOP_QUESTION_LIMIT = 5;
 
@@ -118,6 +138,17 @@ function lastSentMs(entity) {
   return Number.isFinite(t) ? t : null;
 }
 
+// null means "no retry pending". An unreadable deadline is treated as absent
+// for the opposite reason to lastSentMs: a NaN here would compare false against
+// `now` anyway, and reading it as "retry forever" would be the one failure mode
+// worth avoiding — an entity emailing off-slot every hour.
+function retryUntilMs(entity) {
+  const raw = entity?.weeklyDigestRetryUntil;
+  if (!raw) return null;
+  const t = new Date(raw).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
 /**
  * Why this entity's weekly digest is (or is not) due right now:
  * `{ due, reason, detail }`. Pure — `now` is injected, nothing is read from the
@@ -125,8 +156,8 @@ function lastSentMs(entity) {
  * of the light-tier line.
  *
  * `entity` needs weeklyDigest ({ enabled, dayOfWeek, hour }),
- * lastWeeklyDigestAt, and ownerEmail — with no address there is nowhere to
- * send, so it is never due.
+ * lastWeeklyDigestAt, weeklyDigestRetryUntil, and ownerEmail — with no address
+ * there is nowhere to send, so it is never due.
  */
 function weeklyDigestDecision(entity, now = Date.now()) {
   const cfg = entity?.weeklyDigest || {};
@@ -144,11 +175,15 @@ function weeklyDigestDecision(entity, now = Date.now()) {
   const at = new Date(now);
   const onSchedule = at.getUTCHours() === hour && at.getUTCDay() === dayOfWeek;
   const last = lastSentMs(entity);
+  const retryUntil = retryUntilMs(entity);
+  const retrying = retryUntil !== null && now < retryUntil;
 
   if (last === null) {
-    return onSchedule
-      ? { due: true, reason: 'first-run', detail: `never sent, and now is its ${slot} slot` }
-      : { due: false, reason: 'awaiting-first-slot', detail: `never sent; holding for its ${slot} slot` };
+    if (onSchedule) return { due: true, reason: 'first-run', detail: `never sent, and now is its ${slot} slot` };
+    // Without this the first digest was lost for the whole week: catch-up is
+    // measured off a stamp this entity does not have.
+    if (retrying) return { due: true, reason: 'retry', detail: `never sent and a send failed; retrying off-slot for another ${formatGap(retryUntil - now)} rather than holding for its ${slot} slot` };
+    return { due: false, reason: 'awaiting-first-slot', detail: `never sent; holding for its ${slot} slot` };
   }
 
   const elapsed = now - last;
@@ -160,6 +195,11 @@ function weeklyDigestDecision(entity, now = Date.now()) {
   }
   if (onSchedule) {
     return { due: true, reason: 'slot-match', detail: `now is its ${slot} slot; last sent ${formatGap(elapsed)} ago` };
+  }
+  // After the gap guard, so a stamp that moved forward under the marker (a
+  // concurrent send, an owner-triggered one) still wins and no week goes twice.
+  if (retrying) {
+    return { due: true, reason: 'retry', detail: `a send failed and its claim was rolled back; retrying off-slot (${slot}) for another ${formatGap(retryUntil - now)} rather than waiting out the ${formatGap(CATCHUP_MS)} catch-up window` };
   }
   if (elapsed >= CATCHUP_MS) {
     return { due: true, reason: 'catch-up', detail: `catch-up after ${formatGap(elapsed)} — its ${slot} slot was missed and the ${formatGap(CATCHUP_MS)} window has passed` };
@@ -376,9 +416,9 @@ async function collectWeekStats(domain, since, until) {
  * tick. Skips silently when an entity had zero activity, and claims
  * lastWeeklyDigestAt atomically (matched on its previous value, the same
  * pattern the unanswered digest and the handoff follow-up use) so concurrent
- * ticks can never double-send. A send that throws rolls that claim back so the
- * next hourly tick retries inside the same week. Returns the number of emails
- * sent.
+ * ticks can never double-send. A send that throws rolls that claim back AND
+ * stamps weeklyDigestRetryUntil, which is what actually makes the next hourly
+ * tick retry inside the same week (LEO-129). Returns the number of emails sent.
  *
  * `deps` injects the three collaborators that reach outside this process —
  * `{ Entity, collectStats, send }`, each defaulting to the real one. This is
@@ -442,9 +482,13 @@ async function runWeeklyDigestTick(now = Date.now(), deps = {}) {
 
     const previousStamp = entity.lastWeeklyDigestAt ?? null;
     const claimedAt = new Date(now);
+    // The claim clears any retry marker in the same write: either this send
+    // works and the week is done, or it throws and the rollback below writes a
+    // fresh deadline. Leaving a stale one behind would keep an entity due
+    // off-slot after it had already been served.
     const updated = await entityModel.findOneAndUpdate(
       { domain: entity.domain, lastWeeklyDigestAt: previousStamp },
-      { $set: { lastWeeklyDigestAt: claimedAt } }
+      { $set: { lastWeeklyDigestAt: claimedAt, weeklyDigestRetryUntil: null } }
     );
     if (!updated) {
       debug('light', `skipped ${entity.domain} — reason: stamp-race (lastWeeklyDigestAt moved under us, another tick is sending this week)`);
@@ -461,13 +505,21 @@ async function runWeeklyDigestTick(now = Date.now(), deps = {}) {
       // week — stamped-then-lost used to cost the owner the whole week. Matched
       // on the value THIS tick wrote: if a concurrent tick has already stamped
       // its own send, the filter misses and its stamp stands.
+      //
+      // The retry deadline rides on the SAME compare-and-set (LEO-129): a
+      // restored stamp is off-schedule an hour from now and a never-sent one is
+      // back to awaiting its slot, so without the marker "the next hourly tick
+      // retries" was simply not true. Writing it here and nowhere else means a
+      // tick that lost the race — whose stamp therefore stands — can never arm
+      // an off-slot retry over the top of someone else's finished send.
+      const retryUntil = new Date(now + RETRY_WINDOW_MS);
       const released = await entityModel.findOneAndUpdate(
         { domain: entity.domain, lastWeeklyDigestAt: claimedAt },
-        { $set: { lastWeeklyDigestAt: previousStamp } }
+        { $set: { lastWeeklyDigestAt: previousStamp, weeklyDigestRetryUntil: retryUntil } }
       );
       debug('light', released
-        ? `restored ${entity.domain} lastWeeklyDigestAt to ${previousStamp ? new Date(previousStamp).toISOString() : 'never'} — source: this tick's own claim ${claimedAt.toISOString()}, released because the send threw; the next hourly tick retries this week`
-        : `left ${entity.domain} lastWeeklyDigestAt as it stands — reason: stamp-race (it no longer holds this tick's claim ${claimedAt.toISOString()}, another tick owns this week)`);
+        ? `restored ${entity.domain} lastWeeklyDigestAt to ${previousStamp ? new Date(previousStamp).toISOString() : 'never'} and set weeklyDigestRetryUntil ${retryUntil.toISOString()} — source: this tick's own claim ${claimedAt.toISOString()}, released because the send threw; every hourly tick until that deadline retries this week`
+        : `left ${entity.domain} lastWeeklyDigestAt and weeklyDigestRetryUntil as they stand — reason: stamp-race (it no longer holds this tick's claim ${claimedAt.toISOString()}, another tick owns this week)`);
     }
   }
 
@@ -487,6 +539,7 @@ module.exports = {
   handoffKey,
   MIN_GAP_MS,
   CATCHUP_MS,
+  RETRY_WINDOW_MS,
   WEEK_MS,
   TOP_QUESTION_LIMIT,
 };
