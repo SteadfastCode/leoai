@@ -112,10 +112,10 @@
     "LEO-129": {
       "order": 7,
       "title": "The rollback cannot be retried by \"the next hourly tick\" as the code comment and item claim: the…",
-      "status": "claimed",
+      "status": "pending",
       "attempts": 1,
       "cluster": null,
-      "branch": "routine/item/LEO-129",
+      "branch": null,
       "dependsOn": [],
       "needsHuman": false,
       "proposed": false,
@@ -124,8 +124,8 @@
       "coldReview": false,
       "notBefore": null,
       "claimedAtUtc": "2026-12-14T19:08:54.443Z",
-      "runId": "2026-12-14T19:07:43.159Z",
-      "lastFail": null
+      "runId": null,
+      "lastFail": "abandoned"
     },
     "LEO-130": {
       "order": 8,
