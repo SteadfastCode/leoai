@@ -192,7 +192,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
   a second $10/mo add-on subscription (and conversely a comped entity gets 409 'already active'
   and can never actually subscribe, while cancel 400s for lack of a subscription id). Its fix is
   in a path routine runs may not change, so it waits for an interactive session.
-- [ ] **(LEO-125) Correction (1) replaces a true statement with a false one: in query casting mongoose does not han…**
+- [x] **(LEO-125) Correction (1) replaces a true statement with a false one: in query casting mongoose does not han…**
   Found by the grader of LEO-080 (high, FEATURES.md:423). Correction (1) replaces a true statement
   with a false one: in query casting mongoose does not hand an array to `castString` at all —
   `lib/cast.js:376` rewrites an array value for a non-Buffer/non-Array path to `{ $in: [...] }`
