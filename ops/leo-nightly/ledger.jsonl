@@ -709,3 +709,4 @@
 {"event":"ack","items":["LEO-156"],"by":"daniel","source":"bridge","atUtc":"2026-12-14T14:37:08.951Z"}
 {"event":"ack","items":["LEO-127"],"by":"daniel","source":"bridge","atUtc":"2026-12-14T14:37:08.951Z"}
 {"event":"ack","items":["LEO-128"],"by":"daniel","source":"bridge","atUtc":"2026-12-14T14:37:08.951Z"}
+{"event":"claim","runId":"2026-12-14T19:07:43.159Z","item":"LEO-129","model":"claude-opus-5","effort":"xhigh","attempt":1,"atUtc":"2026-12-14T19:08:54.443Z"}

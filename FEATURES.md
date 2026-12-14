@@ -192,7 +192,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
   a second $10/mo add-on subscription (and conversely a comped entity gets 409 'already active'
   and can never actually subscribe, while cancel 400s for lack of a subscription id). Its fix is
   in a path routine runs may not change, so it waits for an interactive session.
-- [ ] **(LEO-129) The rollback cannot be retried by "the next hourly tick" as the code comment and item claim: the…**
+- [x] **(LEO-129) The rollback cannot be retried by "the next hourly tick" as the code comment and item claim: the…**
   Found by the grader of LEO-100 (medium, backend/src/services/weeklyDigest.js:464). The rollback
   cannot be retried by "the next hourly tick" as the code comment and item claim: the only caller
   is cron.schedule('0 * * * *') (leoRefresh.js:306), one tick per hour, and weeklyDigestDecision
