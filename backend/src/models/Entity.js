@@ -229,6 +229,11 @@ const entitySchema = new mongoose.Schema(
     },
     // Outside weeklyDigest for the same reason as the stamp above.
     lastWeeklyDigestAt: { type: Date },
+    // Set when a digest send threw and its claim was rolled back (LEO-129).
+    // Any hourly tick before this instant retries the send, instead of the
+    // rolled-back entity waiting out the 8d catch-up window — or, when it has
+    // never sent at all, its next weekly slot. Cleared by the next claim.
+    weeklyDigestRetryUntil: { type: Date },
   },
   { timestamps: true }
 );
