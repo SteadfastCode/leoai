@@ -192,16 +192,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
   a second $10/mo add-on subscription (and conversely a comped entity gets 409 'already active'
   and can never actually subscribe, while cancel 400s for lack of a subscription id). Its fix is
   in a path routine runs may not change, so it waits for an interactive session.
-- [x] **(LEO-125) Correction (1) replaces a true statement with a false one: in query casting mongoose does not han…**
-  Found by the grader of LEO-080 (high, FEATURES.md:423). Correction (1) replaces a true statement
-  with a false one: in query casting mongoose does not hand an array to `castString` at all —
-  `lib/cast.js:376` rewrites an array value for a non-Buffer/non-Array path to `{ $in: [...] }`
-  and casts each element, so `Entity.findOne({ domain: ['a','b'] })` (from `?domain=a&domain=b`)
-  casts cleanly and is NOT a second unauthenticated crash vector; the quoted
-  `!Array.isArray(value)` guard in `lib/cast/string.js` is only reached on document casting, and
-  the original "an array value casts fine, an object does not" was correct for
-  `backend/src/routes/chat.js:27`. An implementer encoding the new claim as an assertion gets the
-  red test the item exists to prevent.
 - [ ] **(LEO-126) The catch-up arm keys off leoRefreshLastRun, which runRefreshForEntity only stamps on success (li…**
   Found by the grader of LEO-077 (medium, backend/src/services/leoRefresh.js:146). The catch-up
   arm keys off `leoRefreshLastRun`, which `runRefreshForEntity` only stamps on success (line 184;
@@ -820,6 +810,16 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-125) Correction (1) replaces a true statement with a false one: in query casting mongoose does not han…** (routine 2026-12-14, d30b6a8)
+  Found by the grader of LEO-080 (high, FEATURES.md:423). Correction (1) replaces a true statement
+  with a false one: in query casting mongoose does not hand an array to `castString` at all —
+  `lib/cast.js:376` rewrites an array value for a non-Buffer/non-Array path to `{ $in: [...] }`
+  and casts each element, so `Entity.findOne({ domain: ['a','b'] })` (from `?domain=a&domain=b`)
+  casts cleanly and is NOT a second unauthenticated crash vector; the quoted
+  `!Array.isArray(value)` guard in `lib/cast/string.js` is only reached on document casting, and
+  the original "an array value casts fine, an object does not" was correct for
+  `backend/src/routes/chat.js:27`. An implementer encoding the new claim as an assertion gets the
+  red test the item exists to prevent.
 - [x] **(LEO-129) The rollback cannot be retried by "the next hourly tick" as the code comment and item claim: the…** (routine 2026-12-14, fecfaf9)
   Found by the grader of LEO-100 (medium, backend/src/services/weeklyDigest.js:464). The rollback
   cannot be retried by "the next hourly tick" as the code comment and item claim: the only caller

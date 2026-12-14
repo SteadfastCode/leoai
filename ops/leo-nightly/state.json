@@ -112,7 +112,7 @@
     "LEO-125": {
       "order": 7,
       "title": "Correction (1) replaces a true statement with a false one: in query casting mongoose does not han…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-125",
