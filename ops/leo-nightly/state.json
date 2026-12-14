@@ -112,7 +112,7 @@
     "LEO-129": {
       "order": 7,
       "title": "The rollback cannot be retried by \"the next hourly tick\" as the code comment and item claim: the…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 2,
       "cluster": null,
       "branch": "routine/item/LEO-129",

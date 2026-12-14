@@ -192,16 +192,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
   a second $10/mo add-on subscription (and conversely a comped entity gets 409 'already active'
   and can never actually subscribe, while cancel 400s for lack of a subscription id). Its fix is
   in a path routine runs may not change, so it waits for an interactive session.
-- [x] **(LEO-129) The rollback cannot be retried by "the next hourly tick" as the code comment and item claim: the…**
-  Found by the grader of LEO-100 (medium, backend/src/services/weeklyDigest.js:464). The rollback
-  cannot be retried by "the next hourly tick" as the code comment and item claim: the only caller
-  is cron.schedule('0 * * * *') (leoRefresh.js:306), one tick per hour, and weeklyDigestDecision
-  requires an exact UTC day+hour slot match — so an hour after a rolled-back slot-match send,
-  elapsed (~7d+1h) is off-schedule and still inside CATCHUP_MS (8d), giving no retry until ~23h
-  later via the catch-up arm; worse, for a never-sent entity (previousStamp null) the first-run
-  arm returns early for last===null and the catch-up arm can never apply, so the released claim
-  buys nothing and the first digest is still lost for the whole week — the exact failure the item
-  set out to fix.
 - [ ] **(LEO-130) Both retry tests only pass because they stay inside the same cron hour while claiming otherwise:…**
   Found by the grader of LEO-100 (medium, backend/test/weekly-digest.test.js:785). Both retry
   tests only pass because they stay inside the same cron hour while claiming otherwise: line 785
@@ -826,6 +816,16 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-129) The rollback cannot be retried by "the next hourly tick" as the code comment and item claim: the…** (routine 2026-12-14, fecfaf9)
+  Found by the grader of LEO-100 (medium, backend/src/services/weeklyDigest.js:464). The rollback
+  cannot be retried by "the next hourly tick" as the code comment and item claim: the only caller
+  is cron.schedule('0 * * * *') (leoRefresh.js:306), one tick per hour, and weeklyDigestDecision
+  requires an exact UTC day+hour slot match — so an hour after a rolled-back slot-match send,
+  elapsed (~7d+1h) is off-schedule and still inside CATCHUP_MS (8d), giving no retry until ~23h
+  later via the catch-up arm; worse, for a never-sent entity (previousStamp null) the first-run
+  arm returns early for last===null and the catch-up arm can never apply, so the released claim
+  buys nothing and the first digest is still lost for the whole week — the exact failure the item
+  set out to fix.
 - [x] **(LEO-128) citeAnchor never uses the absorbed anchor when the receiving chunk has its own [H2] header, so th…** (routine 2026-12-06, 4468a9e)
   Found by the grader of LEO-102 (medium, backend/src/services/rag.js:40). citeAnchor never uses
   the absorbed anchor when the receiving chunk has its own [H2] header, so the headline failure
