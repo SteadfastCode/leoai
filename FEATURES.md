@@ -200,13 +200,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
   reached-but-partially-failing Netlify — exactly the default-deny outcome the item exists to
   avoid (and the detail string reads 'which answers 0'). Its fix is in a path routine runs may not
   change, so it waits for an interactive session.
-- [x] **(LEO-122) announce(msg.textContent) flattens the rendered markdown DOM with no separator between block elem…**
-  Found by the grader of LEO-113 (medium, widget/chatbot.js:841). announce(msg.textContent)
-  flattens the rendered markdown DOM with no separator between block elements, so a reply with
-  bullets or multiple paragraphs is announced as run-together words
-  (`<li>rye</li><li>sourdough</li>` → "ryesourdough", "...9-5.Anything else?"); the item's promise
-  that "markdown is spoken as prose" only holds for the single-paragraph replies the new smoke
-  assertions exercise.
 - [ ] **(LEO-123) The fix only disarms the document-level hotkey handler while the drawer is hidden; the other half…**
   Found by the grader of LEO-111 (medium, widget/chatbot.js:918). The fix only disarms the
   document-level hotkey handler while the drawer is hidden; the other half of the same leak
@@ -802,6 +795,13 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-122) announce(msg.textContent) flattens the rendered markdown DOM with no separator between block elem…** (routine 2026-12-14, 9efb49c)
+  Found by the grader of LEO-113 (medium, widget/chatbot.js:841). announce(msg.textContent)
+  flattens the rendered markdown DOM with no separator between block elements, so a reply with
+  bullets or multiple paragraphs is announced as run-together words
+  (`<li>rye</li><li>sourdough</li>` → "ryesourdough", "...9-5.Anything else?"); the item's promise
+  that "markdown is spoken as prose" only holds for the single-paragraph replies the new smoke
+  assertions exercise.
 - [x] **(LEO-126) The catch-up arm keys off leoRefreshLastRun, which runRefreshForEntity only stamps on success (li…** (routine 2026-12-14, c3c1ae8)
   Found by the grader of LEO-077 (medium, backend/src/services/leoRefresh.js:146). The catch-up
   arm keys off `leoRefreshLastRun`, which `runRefreshForEntity` only stamps on success (line 184;

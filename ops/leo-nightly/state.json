@@ -130,7 +130,7 @@
     "LEO-122": {
       "order": 8,
       "title": "announce(msg.textContent) flattens the rendered markdown DOM with no separator between block elem…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-122",
