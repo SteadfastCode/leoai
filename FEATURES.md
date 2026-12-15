@@ -192,7 +192,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
   a second $10/mo add-on subscription (and conversely a comped entity gets 409 'already active'
   and can never actually subscribe, while cancel 400s for lack of a subscription id). Its fix is
   in a path routine runs may not change, so it waits for an interactive session.
-- [ ] **(LEO-126) The catch-up arm keys off leoRefreshLastRun, which runRefreshForEntity only stamps on success (li…**
+- [x] **(LEO-126) The catch-up arm keys off leoRefreshLastRun, which runRefreshForEntity only stamps on success (li…**
   Found by the grader of LEO-077 (medium, backend/src/services/leoRefresh.js:146). The catch-up
   arm keys off `leoRefreshLastRun`, which `runRefreshForEntity` only stamps on success (line 184;
   the failure path at line 208 just logs), so an entity whose rescrape throws — Puppeteer launch
