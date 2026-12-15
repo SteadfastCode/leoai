@@ -44,13 +44,26 @@ test('the whole subdocument key never survives alongside its dot-paths', () => {
 });
 
 test('an undeclared nested key is dropped', () => {
-  // honorRobots is on the model (LEO-071) but not on the PATCH field table, so
-  // it is not settable here — and must not be written as a dot-path either.
+  // A key the field table does not describe is not settable here — and must not
+  // be written as a dot-path either.
   assert.deepEqual(
-    flattenEntityUpdates({ crawlSettings: { keepShortUrls: true, honorRobots: true } }),
+    flattenEntityUpdates({ crawlSettings: { keepShortUrls: true, madeUp: true } }),
     { 'crawlSettings.keepShortUrls': true }
   );
   assert.deepEqual(flattenEntityUpdates({ crawlSettings: { nope: 1, alsoNope: 2 } }), {});
+});
+
+test('a declared nested superadmin key flattens like any other', () => {
+  // honorRobots (LEO-071) joined the field table in LEO-124 as a nested
+  // superadmin key. This module runs on the VALIDATOR'S OUTPUT, so by the time
+  // a value reaches it the superadmin gate has already been applied upstream —
+  // an owner's copy was dropped in services/entitySettings.js and never arrives
+  // here. What must not happen is a declared key being written as a whole-value
+  // $set of crawlSettings, which is what this asserts.
+  assert.deepEqual(
+    flattenEntityUpdates({ crawlSettings: { honorRobots: true } }),
+    { 'crawlSettings.honorRobots': true }
+  );
 });
 
 test('a nested key is never taken from the body verbatim — no path injection', () => {
@@ -300,7 +313,7 @@ test('a flag set out of band survives the full payload Settings.vue sends', asyn
   });
   assert.equal(status, 200);
   assert.equal(body.crawlSettings.honorRobots, true,
-    'honorRobots is not settable here and must not be resettable here either');
+    'honorRobots is not owner-settable here and must not be owner-resettable either');
   assert.equal(body.handoffFollowUp.maxReminders, 7,
     'maxReminders is absent from the dashboard payload and must survive it');
   // The keys the body DID name are still written.
@@ -397,7 +410,9 @@ test('an undeclared nested key is ignored without disturbing the subdocument', a
     crawlSettings: { keepShortUrls: true, honorRobots: false, madeUp: 'x' },
   });
   assert.equal(status, 200);
-  assert.equal(body.crawlSettings.honorRobots, true, 'an undeclared key cannot be set through PATCH');
+  // honorRobots is declared but superadmin-gated (LEO-124), so an owner's copy
+  // is dropped; madeUp is not declared at all.
+  assert.equal(body.crawlSettings.honorRobots, true, 'an owner cannot set honorRobots through PATCH');
   assert.equal(body.crawlSettings.keepShortUrls, true);
   assert.equal(body.crawlSettings.madeUp, undefined);
 });

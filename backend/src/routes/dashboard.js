@@ -21,7 +21,7 @@ const UnansweredQuestion = require('../models/UnansweredQuestion');
 const { questionSimilarity, SIMILARITY_THRESHOLD: UNANSWERED_SIMILARITY_THRESHOLD, groupQuestions } = require('../services/questions');
 const { recordAudit } = require('../services/audit');
 const { shapeDailyBuckets, shapeTopQuestions } = require('../services/analytics');
-const { validateEntityUpdates } = require('../services/entitySettings');
+const { validateEntityUpdates, superadminFieldsIn } = require('../services/entitySettings');
 const { flattenEntityUpdates } = require('../services/entityUpdates');
 
 // All dashboard routes require auth
@@ -328,8 +328,10 @@ router.patch('/entities/:domain', requireAuth(PERMISSIONS.SETTINGS_EDIT), async 
         rejected.map((r) => `${r.field} ${r.reason}`).join('; '));
       return res.status(400).json({ error: 'Some settings were out of range — nothing was saved', rejected });
     }
+    // Nested superadmin keys count too (crawlSettings.honorRobots, LEO-124):
+    // the subdocument around it is owner-settable, the key inside it is not.
     const appliedSuperadminFields = callerIsSuperAdmin
-      ? Object.keys(updates).filter((k) => superadminOnly.includes(k))
+      ? superadminFieldsIn(updates, superadminOnly)
       : [];
     // Nested subdocuments go to Mongoose as dot-paths (LEO-076) so a body naming
     // one nested key does not reset its siblings to their schema defaults. The

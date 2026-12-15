@@ -16,7 +16,9 @@
 //     are on the model but absent from the literal `dashboard/src/views/
 //     Settings.vue` rebuilds, so every owner save reset them. The grader of
 //     LEO-065 hit this from the other end: a `crawlSettings` flag set out of
-//     band was wiped by the next owner save.
+//     band was wiped by the next owner save. (`honorRobots` is declared on the
+//     field table since LEO-124, as a nested SUPERADMIN key — an owner's copy
+//     never reaches this module, because the validator drops it first.)
 //   * Every non-dashboard caller — the MCP server, a future guided-setup write,
 //     any `curl` with an API key — hits it with any partial body.
 //
