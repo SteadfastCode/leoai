@@ -32,6 +32,10 @@
  *      announced, markdown is spoken as prose, and an identical consecutive
  *      reply is still announced. Asserted off a MutationObserver on the region,
  *      because what matters is the sequence a screen reader would read out.
+ * 11f. LEO-122: a rendered reply is a tree of block elements and textContent
+ *      joins them with nothing, so bullets were announced as one run-together
+ *      word ("ryesourdough") and paragraphs as "...9-5.Anything else?". Each
+ *      block is now its own spoken segment.
  *
  * Usage:
  *   node smoke.mjs              # test ./chatbot.js
@@ -572,6 +576,37 @@ try {
   const onMarkdown = spoken(beforeMarkdown);
   check(onMarkdown.length === 1 && onMarkdown[0] === 'We sell sourdough and rye daily.',
     `a markdown reply is announced as prose, not punctuation (got ${JSON.stringify(onMarkdown)})`);
+
+  // 11f. LEO-122: "spoken as prose" has to survive more than one block element.
+  //      msg.textContent concatenates the text nodes of the rendered tree with
+  //      no separator, so a bulleted reply reached the screen reader as a single
+  //      run-together word and two paragraphs as "...9-5.Anything else?".
+  chatHandler = () => Promise.resolve(json({
+    reply: 'We bake these daily:\n- rye\n- sourdough',
+  }));
+  const beforeBullets = announcements.length;
+  doc.getElementById('leo-input').value = 'List the breads';
+  doc.getElementById('leo-send').click();
+  await settle();
+  chatHandler = null;
+  const onBullets = spoken(beforeBullets);
+  check(onBullets.length === 1 && onBullets[0] === 'We bake these daily: rye. sourdough',
+    `list items are announced one segment each (got ${JSON.stringify(onBullets)})`);
+  check(onBullets.every((t) => !t.includes('ryesourdough')),
+    'two <li> texts never flatten into one word');
+
+  //      And the separator must not double up punctuation the reply already has.
+  chatHandler = () => Promise.resolve(json({
+    reply: 'Our hours are 9-5.\n\nAnything else?',
+  }));
+  const beforeParas = announcements.length;
+  doc.getElementById('leo-input').value = 'hours please';
+  doc.getElementById('leo-send').click();
+  await settle();
+  chatHandler = null;
+  const onParas = spoken(beforeParas);
+  check(onParas.length === 1 && onParas[0] === 'Our hours are 9-5. Anything else?',
+    `consecutive paragraphs are announced as two sentences (got ${JSON.stringify(onParas)})`);
 
   // 11d. assigning identical text is not a mutation, so a live region that was
   //      not blanked first would say nothing the second time — and the reply that
