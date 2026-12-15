@@ -200,7 +200,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
   reached-but-partially-failing Netlify — exactly the default-deny outcome the item exists to
   avoid (and the detail string reads 'which answers 0'). Its fix is in a path routine runs may not
   change, so it waits for an interactive session.
-- [ ] **(LEO-124) honorRobots is unreachable through the API and is silently reverted: it is absent from FIELD_RULE…**
+- [x] **(LEO-124) honorRobots is unreachable through the API and is silently reverted: it is absent from FIELD_RULE…**
   Found by the grader of LEO-071 (medium, backend/src/services/entitySettings.js:63).
   `honorRobots` is unreachable through the API and is silently reverted: it is absent from
   FIELD_RULES.crawlSettings, so validateEntityUpdates drops it from any PATCH body (`if
