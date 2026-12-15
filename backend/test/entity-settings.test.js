@@ -21,6 +21,7 @@ const http = require('node:http');
 
 const {
   validateEntityUpdates,
+  superadminFieldsIn,
   FIELD_RULES,
   OWNER_FIELDS,
   SUPERADMIN_FIELDS,
@@ -254,6 +255,31 @@ test('leoRefreshEnabled is superadmin-only — an owner cannot switch on a bille
   assert.equal(bad.rejected[0].field, 'leoRefreshEnabled');
 });
 
+test('crawlSettings.honorRobots is superadmin-only inside an owner-settable subdocument', () => {
+  // LEO-124: the flag LEO-071 shipped was absent from the table altogether, so
+  // no caller could reach it. It is settable now — but only by the principal
+  // LEO-071 scoped it for, and the subdocument AROUND it stays owner-settable.
+  const asOwner = validateEntityUpdates(
+    { crawlSettings: { keepShortUrls: true, honorRobots: true } }, AS_OWNER);
+  assert.deepEqual(asOwner, { updates: { crawlSettings: { keepShortUrls: true } }, rejected: [] },
+    "an owner's copy is dropped silently, and their own keys still save");
+
+  const asSuper = validateEntityUpdates({ crawlSettings: { honorRobots: true } }, AS_SUPER);
+  assert.deepEqual(asSuper, { updates: { crawlSettings: { honorRobots: true } }, rejected: [] });
+  assert.deepEqual(validateEntityUpdates({ crawlSettings: { honorRobots: false } }, AS_SUPER).updates,
+    { crawlSettings: { honorRobots: false } }, 'and switchable back off again');
+
+  // Type-checked for the caller who can set it...
+  const bad = validateEntityUpdates({ crawlSettings: { honorRobots: 'yes' } }, AS_SUPER);
+  assert.equal(bad.rejected.length, 1);
+  assert.equal(bad.rejected[0].field, 'crawlSettings.honorRobots');
+
+  // ...and dropped BEFORE that check for an owner, so a stale or odd value in
+  // their form can never 400 a save over a key they cannot set anyway.
+  assert.deepEqual(validateEntityUpdates({ crawlSettings: { honorRobots: 'yes' } }, AS_OWNER),
+    { updates: { crawlSettings: {} }, rejected: [] });
+});
+
 test('churchConfig is superadmin-only and its prose fields are capped', () => {
   const dropped = validateEntityUpdates({ churchConfig: { statementOfFaith: 'x' } }, AS_OWNER);
   assert.deepEqual(dropped, { updates: {}, rejected: [] });
@@ -281,6 +307,27 @@ test('every rejection names a field and a reason, and several accumulate', () =>
   // The validator still reports the survivors; it is the caller's contract that
   // a non-empty `rejected` means write nothing — proven over HTTP further down.
   assert.deepEqual(result.updates, { name: 'Fine' });
+});
+
+// ---------------------------------------------------------------------------
+// The audit line's field list
+// ---------------------------------------------------------------------------
+
+test('superadminFieldsIn names top-level and nested superadmin writes alike', () => {
+  // What routes/dashboard.js records as entity.superadmin_patch. A nested key
+  // (LEO-124) must not slip through unaudited inside an owner-settable
+  // subdocument, and an owner-settable key must never be named as one.
+  assert.deepEqual(superadminFieldsIn({
+    name: 'A Bakery',
+    ragThreshold: 0.8,
+    crawlSettings: { keepShortUrls: true, honorRobots: true },
+  }), ['ragThreshold', 'crawlSettings.honorRobots']);
+
+  assert.deepEqual(superadminFieldsIn({ crawlSettings: { keepShortUrls: true } }), []);
+  assert.deepEqual(superadminFieldsIn({ handoffFollowUp: { enabled: true } }), []);
+  for (const empty of [{}, null, undefined, 'nonsense']) {
+    assert.deepEqual(superadminFieldsIn(empty), []);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -425,6 +472,8 @@ function settingsPayload() {
       keepShortUrls: false,
       variantPriceSweep: false,
       staleDays: 0,
+      // Superadmin-only (LEO-124), posted by every user like leoRefreshEnabled
+      honorRobots: false,
     },
     leoRefreshHour: 3,
     leoRefreshFrequency: 'daily',
@@ -525,6 +574,33 @@ test('leoRefreshEnabled: an owner is refused, a superadmin and the API key are a
 
   const stored = await Entity.findOne({ domain: DOMAIN });
   assert.equal(stored.leoRefreshEnabled, false, 'left off — no entity is comped by this suite');
+});
+
+test('honorRobots: an owner save never moves it, a superadmin and the API key do', async () => {
+  // The whole point of LEO-124: before it, this flag could only be set with a
+  // direct database write. The companion half (LEO-076) is asserted next door
+  // in test/entity-updates.test.js — an owner save no longer resets it.
+  const asOwner = await patchEntity({ crawlSettings: { honorRobots: true, keepShortUrls: true } });
+  assert.equal(asOwner.status, 200, 'an owner posting it gets a clean save, not a 400');
+  assert.equal(asOwner.body.crawlSettings.honorRobots, false, 'an owner cannot switch it on');
+  assert.equal(asOwner.body.crawlSettings.keepShortUrls, true, 'their own crawl keys still save');
+
+  const asSuper = await patchEntity({ crawlSettings: { honorRobots: true } }, SUPER);
+  assert.equal(asSuper.status, 200);
+  assert.equal(asSuper.body.crawlSettings.honorRobots, true);
+  assert.equal(asSuper.body.crawlSettings.keepShortUrls, true, 'a one-key patch left its sibling alone');
+
+  const ownerOff = await patchEntity({ crawlSettings: { honorRobots: false } });
+  assert.equal(ownerOff.body.crawlSettings.honorRobots, true, 'nor can an owner switch it back off');
+
+  // Same X-API-Key principal the MCP server and a box session use.
+  const byKey = await patchEntity({ crawlSettings: { honorRobots: false } },
+    { 'x-api-key': 'test-admin-key' });
+  assert.equal(byKey.status, 200);
+  assert.equal(byKey.body.crawlSettings.honorRobots, false);
+
+  const stored = await Entity.findOne({ domain: DOMAIN });
+  assert.equal(stored.crawlSettings.honorRobots, false, 'left off — the default this suite starts from');
 });
 
 test('a new entity defaults to the weekly cadence', async () => {

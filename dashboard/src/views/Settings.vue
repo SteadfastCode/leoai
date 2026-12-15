@@ -48,6 +48,10 @@ watch(() => props.entity, (e) => {
       keepShortUrls:     e.crawlSettings?.keepShortUrls      ?? false,
       variantPriceSweep: e.crawlSettings?.variantPriceSweep  ?? false,
       staleDays:         e.crawlSettings?.staleDays          ?? 0,
+      // Superadmin-only on the server (LEO-124), like leoRefreshEnabled below:
+      // posted by every user, dropped for an owner. Seeded from the entity so
+      // an owner's save posts back the value that is already stored.
+      honorRobots:       e.crawlSettings?.honorRobots        ?? false,
     },
     leoRefreshHour: e.leoRefreshHour ?? 3,
     // Weekly is the server default too (LEO-134) — a null here must not post
@@ -560,6 +564,33 @@ async function save() {
             days to also re-embed pages that simply haven't been scraped in a while — useful after
             a chunking or embedding change. <strong>0 disables it</strong> (the default).
           </div>
+
+          <!-- robots.txt enforcement (LEO-071, reachable since LEO-124).
+               Superadmin-only on the server too — an owner's copy of this key is
+               dropped from the PATCH, so the switch simply is not rendered for
+               them rather than saving nothing visibly. -->
+          <template v-if="isSuperAdmin">
+            <v-divider class="my-4" />
+            <v-switch
+              v-model="form.crawlSettings.honorRobots"
+              density="compact"
+              hide-details
+              class="mb-1"
+            >
+              <template #label>
+                <span class="d-flex align-center gap-2">
+                  Honour robots.txt (skip disallowed pages)
+                  <v-chip size="x-small" variant="tonal" color="warning">Superadmin</v-chip>
+                </span>
+              </template>
+            </v-switch>
+            <div class="text-caption text-medium-emphasis ml-11">
+              Off by default. Every crawl already <em>records</em> what robots.txt would have
+              excluded — read that list on the Knowledge Base page before switching this on.
+              <strong>Careful:</strong> a site whose robots.txt disallows its own home path will
+              crawl nothing, and a force scrape clears the knowledge base before it starts.
+            </div>
+          </template>
         </v-card-text>
       </v-card>
 

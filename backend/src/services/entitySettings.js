@@ -39,6 +39,16 @@ const MAX_SERVICE_TIMES = 1000;
 // The table. Every field on the route's PATCH allowlist appears exactly once;
 // `superadmin: true` marks the ones behind the superadmin split. Bounds must
 // mirror models/Entity.js — test/entity-settings.test.js fails if they drift.
+//
+// `superadmin: true` also works on a key INSIDE a subdocument (LEO-124), which
+// is how `crawlSettings.honorRobots` is reachable for a superadmin or an
+// X-API-Key caller while `crawlSettings` as a whole stays owner-settable. A
+// nested superadmin key is dropped from an owner's patch the same way a
+// top-level one is — silently, never a 400, so a form that posts it for every
+// user still saves. Dropping it is only half of why an out-of-band value
+// survives an owner save: the other half is the dot-path flattening in
+// services/entityUpdates.js (LEO-076), without which the whole subdocument
+// would be $set from the declared keys alone.
 // ---------------------------------------------------------------------------
 const FIELD_RULES = {
   // General
@@ -77,6 +87,20 @@ const FIELD_RULES = {
       keepShortUrls:     { type: 'boolean' },
       variantPriceSweep: { type: 'boolean' },
       staleDays:         { type: 'integer', min: 0 },  // 0 = disabled
+      // Robots enforcement (LEO-071, made reachable by LEO-124). NESTED
+      // superadmin field: `crawlSettings` itself stays owner-settable, this one
+      // key inside it does not. Two reasons it is not an owner switch:
+      //   * LEO-071 scopes it as "on for one entity, after reading the evidence
+      //     the crawl already records" — enforcement was deliberately not the
+      //     first slice, because dropping pages a paying owner wants learned is
+      //     the worse failure.
+      //   * A force scrape clears the entity's chunks before crawling, so with
+      //     this on, a site whose robots.txt disallows the base path crawls
+      //     nothing and leaves an EMPTY knowledge base (graded finding on
+      //     LEO-071, still open — the seed URL is not exempt).
+      // An owner's copy is dropped exactly like leoRefreshEnabled's, so the
+      // Settings form can post it for every user and still save cleanly.
+      honorRobots:       { type: 'boolean', superadmin: true },
     },
   },
   handoffFollowUp: {
@@ -160,7 +184,10 @@ function fail(field, reason) {
   return { rejected: [{ field, reason }] };
 }
 
-function checkValue(field, raw, rule) {
+// `isSuperAdmin` is only read by the `object` case, to gate nested keys marked
+// `superadmin: true`. It defaults to false so a caller that forgets to pass it
+// drops those keys rather than letting an owner through.
+function checkValue(field, raw, rule, isSuperAdmin = false) {
   switch (rule.type) {
     case 'sanitized':
       return { value: rule.sanitize(raw) };
@@ -223,7 +250,10 @@ function checkValue(field, raw, rule) {
       for (const [key, nested] of Object.entries(raw)) {
         const nestedRule = rule.fields[key];
         if (!nestedRule) continue;  // unknown nested key — ignored, as at the top level
-        const result = checkValue(`${field}.${key}`, nested, nestedRule);
+        // Nested superadmin key (crawlSettings.honorRobots, LEO-124): dropped
+        // for an owner, not refused — same contract as a top-level one.
+        if (nestedRule.superadmin && !isSuperAdmin) continue;
+        const result = checkValue(`${field}.${key}`, nested, nestedRule, isSuperAdmin);
         if (result.rejected) rejected.push(...result.rejected);
         else value[key] = result.value;
       }
@@ -276,7 +306,7 @@ function validateEntityUpdates(body, options = {}) {
       updates[field] = raw;
       continue;
     }
-    const result = checkValue(field, raw, rule);
+    const result = checkValue(field, raw, rule, isSuperAdmin);
     if (result.rejected) rejected.push(...result.rejected);
     else updates[field] = result.value;
   }
@@ -284,8 +314,40 @@ function validateEntityUpdates(body, options = {}) {
   return { updates, rejected };
 }
 
+/**
+ * Name the superadmin-gated settings a validated patch actually writes, for the
+ * route's audit line. Top-level fields come from the caller's `superadminOnly`
+ * list (the route's own allowlist, unchanged); nested ones are read off
+ * FIELD_RULES, so `crawlSettings.honorRobots` (LEO-124) is audited like any
+ * other superadmin write rather than slipping through inside an owner-settable
+ * subdocument.
+ *
+ * @param {object} updates             output of validateEntityUpdates
+ * @param {string[]} [superadminOnly]  top-level superadmin field names
+ * @returns {string[]} field names, nested ones as `parent.key`
+ */
+function superadminFieldsIn(updates, superadminOnly = SUPERADMIN_FIELDS) {
+  const names = [];
+  if (!updates || typeof updates !== 'object') return names;
+
+  for (const [field, value] of Object.entries(updates)) {
+    if (superadminOnly.includes(field)) {
+      names.push(field);
+      continue;
+    }
+    const nestedFields = FIELD_RULES[field]?.fields;
+    if (!nestedFields || !value || typeof value !== 'object') continue;
+    for (const key of Object.keys(value)) {
+      if (nestedFields[key]?.superadmin) names.push(`${field}.${key}`);
+    }
+  }
+
+  return names;
+}
+
 module.exports = {
   validateEntityUpdates,
+  superadminFieldsIn,
   FIELD_RULES,
   OWNER_FIELDS,
   SUPERADMIN_FIELDS,
