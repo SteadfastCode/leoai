@@ -733,6 +733,141 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
   quota block); the widget's own scroll behaviour; and the quota block and handoff test-and-set in the same
   file.
 
+- [ ] **(LEO-171) Email does nothing on a fresh deploy: Resend's two variables are undeclared and `.env.example` still documents the retired SMTP stack** [proposed]
+  `backend/src/services/email.js` is the only mail path in the backend — `services/notifications.js:2`,
+  `services/unansweredDigest.js:36` and `services/weeklyDigest.js:72` all import `sendEmailRaw` from it. It reads
+  `RESEND_API_KEY` (line 7) and `RESEND_FROM` (line 17). Neither name appears anywhere in `backend/.env.example`.
+  What that file documents instead, under `# Email (handoff notifications)` at line 278, is the retired nodemailer
+  stack — `SMTP_HOST/PORT/USER/PASS/FROM` at lines 279-283 — which no code under `backend/src` reads at all, and
+  which commits a real personal address as a default value.
+  The failure is silent by construction: `sendEmailRaw` returns at line 16 when `getResend()` hands back null, with
+  no log line and no throw. An environment configured from `.env.example` — the only instruction this repo gives —
+  therefore sends no handoff alert, no quota warning, no team invite, no password reset and no weekly digest, and
+  nothing anywhere says so. Every caller treats email as fire-and-forget, so no caller notices either.
+  Worth naming why this was never caught: the routine's env-example gate matches `process.env.X` literally, and
+  `RESEND_API_KEY` is destructured (`const { RESEND_API_KEY } = process.env`) while `RESEND_FROM` sits behind a
+  `||` default. `services/notifications.js:208` destructures the three `TWILIO_*` names the same way — those three
+  happen to be declared, so the same blind spot has simply not cost anything yet.
+  Build: add `RESEND_API_KEY=` and `RESEND_FROM=` to `backend/.env.example` under a corrected heading and delete
+  the five dead `SMTP_*` lines. Make the absence loud instead of silent: a tiered `EMAIL_LOG_LEVEL`
+  (`off|light|normal|verbose`) where light logs once per process that mail is disabled, naming the missing variable
+  and the subject that was dropped — `sendEmailRaw` must still resolve rather than throw, because every caller is
+  fire-and-forget. Then add `backend/test/env-example-parity.test.js`: scan every `.js` under `backend/src` for both
+  `process.env.NAME` and `const { A, B } = process.env`, and assert each name is declared in `backend/.env.example`,
+  with an explicit allowlist for the platform-injected ones (`RAILWAY_GIT_COMMIT_SHA`, `GIT_COMMIT_SHA`,
+  `PUPPETEER_EXECUTABLE_PATH`, `NODE_ENV`, `PORT`) so the next undeclared variable fails a test rather than waiting
+  for someone to notice that no mail arrived. That test also flags `DASHBOARD_URL`, which is genuinely undeclared:
+  declare it in `.env.example` here (a one-line doc change) and leave its actual `localhost` fallback to LEO-082.
+  Files: `backend/.env.example`, `backend/src/services/email.js`, new `backend/test/env-example-parity.test.js`.
+  *Verify:* the new test red against unmodified `backend/.env.example` and green after the declarations are added;
+  a unit assertion that `sendEmailRaw` with no `RESEND_API_KEY` warns once at light tier, stays quiet at `off`, and
+  still resolves. `cd backend && yarn verify && yarn test`.
+  Out of scope: removing `nodemailer` from `backend/package.json` (a dependency change needs a lockfile change in
+  the same commit, and the `SMTP_*` names may still be live in Daniel's own `.env`); LEO-082's `localhost` fallback
+  inside the notification bodies; making a Resend *send* error loud, which LEO-054 owns (`email.js:19` already
+  throws and every caller swallows it); the three `TWILIO_*` names, which are already declared; and the
+  orchestrator's own env-example gate, which a routine run may not edit.
+
+- [ ] **(LEO-172) Nothing refuses a second crawl of a domain already crawling, and the first to finish re-blinds `/scrape/active`** [proposed]
+  `services/scrapeRegistry.js` exports `isActive(domain)` (defined line 125, exported line 129) and nothing in
+  `backend/src` calls it — `backend/test/scrape-registry.test.js:106` and `:125` are its only callers in the repo.
+  Both crawl entry points call `begin` without ever asking whether one is already running: `routes/scrape.js:142`
+  (`source: 'manual'`) and `services/leoRefresh.js:298` (`source: 'leorefresh'`).
+  The registry's own header states the gap at line 29 — "Refusing to START that second crawl is a separate
+  decision, and is not made here." `begin` folds a duplicate into the existing entry, which is right for
+  `startedAt`, but `end(domain)` is a single delete. So when the first of two overlapping crawls finishes, the
+  entry disappears while the second is still fetching, and `GET /scrape/active` answers `[]` during a live crawl.
+  That is precisely the blindness LEO-078 existed to remove, and it re-lies to both readers that item names: the
+  dashboard, which shows no crawl running, and the routine's own merge gate (`deferIf: GET /scrape/active
+  non-empty`), which would then let a merge trigger a Railway redeploy mid-crawl.
+  Overlap needs nothing exotic. LeoRefresh fires on the hourly tick and an owner pressing Rescrape inside that
+  window is not prevented. Both crawls then write `Chunk` and `ScrapedPage` rows for the same URLs, and the
+  insert-before-delete (`$nin` on `_id`) that keeps chunks continuous for one crawl gives no ordering between two —
+  whichever deletes last removes rows the other has just inserted. Both also pay full Puppeteer and embedding cost
+  for the same pages.
+  Build: refuse the second crawl rather than fold it. Whether that lands in `begin` (returning a refusal the caller
+  must handle) or as an explicit `isActive` guard at the two call sites is for whoever builds it, but the invariant
+  is that `end()` must never clear an entry another in-flight crawl still depends on. The manual path answers `409`
+  carrying the holder's `source` and `startedAt`, so the dashboard can say "a nightly refresh is already running on
+  this site" instead of appearing to do nothing. LeoRefresh skips the entity for that tick and leaves
+  `leoRefreshLastRun` unstamped so its catch-up arm retries (see LEO-126 for why that stamp matters). Light tier
+  logs the refusal naming both the refused source and the source holding the entry.
+  Files: `backend/src/services/scrapeRegistry.js`, `backend/src/routes/scrape.js` (the guard sits at line 142, well
+  clear of the per-URL chunk-write block), `backend/src/services/leoRefresh.js`,
+  `backend/test/scrape-registry.test.js`.
+  *Verify:* `node --test` on the registry with no DB — a second `begin` on a live domain is refused and the
+  holder's `startedAt` and `source` are unchanged; an `end` from the refused caller does not clear the holder's
+  entry; an `end` from the holder does; `isActive` stays true across the refusal. Then the route harness already in
+  `scrape-registry.test.js`: `POST /scrape` for a domain registered by `leorefresh` answers 409 and starts no
+  crawl, while the same POST for an unregistered domain is unaffected. `cd backend && yarn verify && yarn test`.
+  Out of scope: a Mongo-backed registry, and the restart-forgets-a-crawl case the header rules out at lines 20-21
+  (a crawl dies with its container, so forgetting it is consistent); queueing a refused crawl to run afterwards;
+  any cross-domain concurrency cap; and anything inside the per-URL chunk write itself.
+
+- [ ] **(LEO-173) A restored snapshot is invisible to the next rescrape, and the restore deletes a page's chunks before it inserts the old ones** [proposed]
+  `POST /scrape/snapshots/:id/restore` (`backend/src/routes/scrape.js:78-106`) replaces the chunks for the archived
+  URLs — `Chunk.deleteMany` at line 97, `Chunk.insertMany` at line 98 — and touches nothing else. `ScrapedPage` is
+  imported at line 5 and `tallyChunkCounts` at line 10; neither is used in this handler.
+  Two consequences, both silent. First, `ScrapedPage.contentHash` still holds the hash of the page as read by the
+  crawl that was just rolled back, so the next smart rescrape fetches that page, matches the stored hash and
+  classifies it unchanged — the restored OLD chunks are never re-embedded and stay in Leo's knowledge base for as
+  long as the live page does not change again. A restore meant to undo one bad crawl becomes permanent.
+  `chunkCount` and `chromeStamp` are left describing the rolled-back chunks as well, so the KB page's per-page
+  count and LEO-169's re-chunk trigger both read from stale state. Second, the delete precedes the insert. The
+  crawl path deliberately does the opposite (insert-before-delete with `$nin` on `_id` — "chunks are never absent
+  during scrape"); here a page carries zero chunks for the duration, and if `insertMany` throws, the page's chunks
+  are gone with the archive as the only surviving copy and no second chance to apply it.
+  Restore is superadmin-only (line 81), so the blast radius is Daniel's own hand on his own entity — which is why
+  this is a correctness item and not a security one.
+  Build: after a successful insert, mark the restored URLs' `ScrapedPage` rows stale so the next rescrape re-reads
+  them. `contentHash` is `required: true`, so that has to be a sentinel value the hash function can never produce
+  rather than a removal, with `chunkCount` re-tallied from what was actually inserted and `chromeStamp` cleared.
+  Reorder to insert-before-delete to match the crawl path. Light tier logs one line per restore naming the
+  snapshot, the URL count, and that the pages were marked stale — so a later "why did this page never update" has
+  an answer.
+  Files: `backend/src/routes/scrape.js` (not a restricted path — the restricted routes file is `routes/chat.js`),
+  a small helper in `backend/src/services/scrapePersist.js`, new `backend/test/snapshot-restore.test.js`.
+  *Verify:* `node --test` on the helper with no DB — given the archived chunks and the URLs they cover it produces
+  the per-URL `ScrapedPage` update (sentinel hash, correct `chunkCount`, cleared `chromeStamp`), never yields a
+  `{}` filter, and returns nothing at all for an empty input. Then the ordering, against the existing
+  `backend/test/scrape-persist.test.js` harness: the insert is issued before the delete, no page is observed with
+  zero chunks mid-restore, and a thrown `insertMany` leaves the pre-restore chunks in place.
+  `cd backend && yarn verify && yarn test`.
+  Out of scope: restoring `ScrapedPage` rows the rolled-back crawl created or retired (LEO-138 owns retirement);
+  restoring `Entity.siteChrome`; snapshot retention or pruning; opening restore to non-superadmins; and group
+  chunks, whose `sourceUrls` span several pages so "the restored URLs" is not a clean set — the helper should skip
+  a group chunk rather than mis-mark its members, and solving it properly is a separate item.
+
+- [ ] **(LEO-174) An error with no message never reaches the Logs page: the persisted log write is validated and its failure swallowed** [proposed]
+  `services/logger.js` writes twice: to the console at lines 5-6, which `services/consoleBuf.js` patches, so the
+  entry reaches the live `/logs` stream; and to Mongo at line 9, `Log.create({...}).catch(() => {})`.
+  `models/Log.js` declares `level`, `source` and `message` all `required: true`. An absent or empty `message`
+  therefore fails validation and the empty `.catch` discards the rejection — the line appears in the live stream
+  and is permanently missing from the history that the same page loads on mount.
+  `message` is routinely whatever an error happened to carry: `routes/chat.js:280` and `:300` pass `err.message`.
+  `new Error()` has `message: ''`, which is falsy and so fails `required`, and a thrown non-Error — a string, a
+  plain object, an `AggregateError` member — has no `message` at all. `meta` is `Mixed` and receives
+  `{ stack: err.stack }` with no size or cycle guard, which is a second way the same write fails. These are
+  exactly the malformed failures most worth keeping. The visible symptom is the two readers disagreeing: the
+  superadmin Logs page streams the entry live, then loses it on refresh, with nothing indicating a drop.
+  Build: normalise before the write rather than loosening the schema. Extract a pure
+  `buildLogDoc(level, source, message, meta, domain)` in `logger.js` that coerces a missing or blank message to a
+  last-resort `'(no message)'`, caps the serialised `meta` and replaces an unserialisable one with a note naming
+  the offending field, and returns the document `Log.create` is handed. Keep the `.catch` but give it a body: at
+  light tier one `console.warn` naming the source and the reason the persisted write was refused, so the drop is
+  visible in the one channel that is demonstrably still working. Warning from inside the logger's own catch
+  recurses through `consoleBuf` but not through `Log.create`, so it terminates — assert that.
+  Files: `backend/src/services/logger.js`, new `backend/test/logger-doc.test.js`.
+  *Verify:* `node --test` on `buildLogDoc` with no DB — an absent, empty, non-string and very long `message`; a
+  `meta` holding a cycle and one far over the cap; `level`, `source` and `domain` passed through untouched — each
+  asserted to produce a document that satisfies the model's `required` fields via `new Log(doc).validateSync()`,
+  which needs no connection. Plus: the catch path warns once and does not throw or recurse.
+  `cd backend && yarn verify && yarn test`.
+  Out of scope: editing `models/Log.js` — dropping `required: true` would pass the no-schema-tightening gate but is
+  the wrong fix, since it accepts the malformed rows this item exists to normalise; the 30-day TTL; `consoleBuf`'s
+  500-entry buffer; changing what `routes/chat.js` passes (normalising in the logger covers every caller at once
+  and keeps the restricted file untouched); and surfacing upstream provider errors, which LEO-054 owns.
+
 ## Block L — Backlog upkeep
 
 
@@ -744,6 +879,22 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 
 - [x] **(LEO-120) Backlog audit: file new candidates under Proposed** [not-before: 2026-11-03]
+  A standing upkeep item, last on purpose: it runs only when nothing above it is claimable.
+  For this item ONLY, `docs/wishlist.md`, `CLAUDE.md` "Known Issues" and "Alpha Roadmap", `docs/pricing-strategy.md`,
+  the outcomes under Completed Items, review files under `ops/leo-nightly/` and TODO/FIXME comments are candidate
+  sources. The wishlist holds full specs of features that already shipped, so for every candidate grep the code and
+  `git log` and confirm it is NOT built before filing it; re-proposing a shipped feature is the failure this item
+  exists to prevent. File 3–8 items under `## Proposed` in this file's exact format (next free ids, never reuse
+  one): a one-line title, then an indented body with what to build, the files involved, the verify commands, and
+  what is out of scope. Tag every filed item `[proposed]` — the routine
+  promotes it after a 48-hour veto window (the daily update says what is coming; `queue demote` holds one back). Skip anything needing a phone, a console, a credential or a pricing decision unless the
+  item IS that decision. Then renew this item: append a copy of this block at the bottom of Block L with the next
+  free id and the tag `[not-before: <today + 7 days as YYYY-MM-DD>]`, so it runs weekly. The PR touches only
+  FEATURES.md. *Verify:* `node <orchestrator> lint leoai --worktree` exits 0 and its `items` count covers
+  every item you filed (the `<orchestrator>` path is the one this runbook names for `diff-policy`). Do NOT
+  run `node ops/leo-nightly/build-state.js` — see the superseded note at the top of this file.
+
+- [ ] **(LEO-175) Backlog audit: file new candidates under Proposed** [not-before: 2026-12-21]
   A standing upkeep item, last on purpose: it runs only when nothing above it is claimable.
   For this item ONLY, `docs/wishlist.md`, `CLAUDE.md` "Known Issues" and "Alpha Roadmap", `docs/pricing-strategy.md`,
   the outcomes under Completed Items, review files under `ops/leo-nightly/` and TODO/FIXME comments are candidate
