@@ -729,3 +729,4 @@
 {"event":"complete","runId":"2026-12-15T00:08:43.140Z","item":"LEO-124","mergeSha":"17d5eb52c227537396a76abd4fffb5635d957a49","durationMin":9,"costUsd":null,"model":"claude-opus-5","effort":"xhigh","atUtc":"2026-12-15T01:05:36.386Z"}
 {"event":"claim","runId":"2026-12-15T02:52:43.176Z","item":"LEO-120","model":"claude-opus-5","effort":"xhigh","attempt":1,"atUtc":"2026-12-15T02:54:45.228Z"}
 {"event":"blocked","runId":"2026-12-15T02:52:43.176Z","item":"LEO-120","detail":"killed: timeout (after 75 min)","final":false,"lastFail":"abandoned","atUtc":"2026-12-15T04:09:50.383Z"}
+{"event":"claim","runId":"2026-12-15T07:23:43.101Z","item":"LEO-120","model":"claude-opus-5","effort":"xhigh","attempt":2,"atUtc":"2026-12-15T07:25:08.617Z"}
