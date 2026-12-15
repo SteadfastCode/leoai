@@ -130,7 +130,7 @@
     "LEO-124": {
       "order": 8,
       "title": "honorRobots is unreachable through the API and is silently reverted: it is absent from FIELD_RULE…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-124",

@@ -200,14 +200,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
   reached-but-partially-failing Netlify — exactly the default-deny outcome the item exists to
   avoid (and the detail string reads 'which answers 0'). Its fix is in a path routine runs may not
   change, so it waits for an interactive session.
-- [x] **(LEO-124) honorRobots is unreachable through the API and is silently reverted: it is absent from FIELD_RULE…**
-  Found by the grader of LEO-071 (medium, backend/src/services/entitySettings.js:63).
-  `honorRobots` is unreachable through the API and is silently reverted: it is absent from
-  FIELD_RULES.crawlSettings, so validateEntityUpdates drops it from any PATCH body (`if
-  (!nestedRule) continue`), and because the validator rebuilds `crawlSettings` as a whole object
-  from only the four declared keys, `Entity.findOneAndUpdate({crawlSettings:{...}})` $sets the
-  entire nested object — so a value Daniel enables directly in the DB is wiped back to false the
-  next time any owner saves Settings.vue (whose form also carries only the four keys).
 - [ ] **(LEO-096) Compare mode exits 1 for both a real regression and a blocked/uncollectable baseline (verdict.blo…** [proposed]
   Found by the grader of LEO-073 (medium, ops/leo-nightly/smoke.mjs:204). Compare mode exits 1 for
   both a real regression and a blocked/uncollectable baseline (`verdict.blocked || !verdict.ok`),
@@ -787,6 +779,14 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-124) honorRobots is unreachable through the API and is silently reverted: it is absent from FIELD_RULE…** (routine 2026-12-14, 17d5eb5)
+  Found by the grader of LEO-071 (medium, backend/src/services/entitySettings.js:63).
+  `honorRobots` is unreachable through the API and is silently reverted: it is absent from
+  FIELD_RULES.crawlSettings, so validateEntityUpdates drops it from any PATCH body (`if
+  (!nestedRule) continue`), and because the validator rebuilds `crawlSettings` as a whole object
+  from only the four declared keys, `Entity.findOneAndUpdate({crawlSettings:{...}})` $sets the
+  entire nested object — so a value Daniel enables directly in the DB is wiped back to false the
+  next time any owner saves Settings.vue (whose form also carries only the four keys).
 - [x] **(LEO-123) The fix only disarms the document-level hotkey handler while the drawer is hidden; the other half…** (routine 2026-12-14, 930a0a8)
   Found by the grader of LEO-111 (medium, widget/chatbot.js:918). The fix only disarms the
   document-level hotkey handler while the drawer is hidden; the other half of the same leak
