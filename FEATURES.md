@@ -200,7 +200,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
   reached-but-partially-failing Netlify — exactly the default-deny outcome the item exists to
   avoid (and the detail string reads 'which answers 0'). Its fix is in a path routine runs may not
   change, so it waits for an interactive session.
-- [ ] **(LEO-123) The fix only disarms the document-level hotkey handler while the drawer is hidden; the other half…**
+- [x] **(LEO-123) The fix only disarms the document-level hotkey handler while the drawer is hidden; the other half…**
   Found by the grader of LEO-111 (medium, widget/chatbot.js:918). The fix only disarms the
   document-level hotkey handler while the drawer is hidden; the other half of the same leak
   remains — with the drawer open (it is a floating panel, the host page stays interactive) a
