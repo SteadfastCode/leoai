@@ -894,7 +894,7 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
   every item you filed (the `<orchestrator>` path is the one this runbook names for `diff-policy`). Do NOT
   run `node ops/leo-nightly/build-state.js` — see the superseded note at the top of this file.
 
-- [ ] **(LEO-175) Backlog audit: file new candidates under Proposed** [not-before: 2026-12-21]
+- [ ] **(LEO-175) Backlog audit: file new candidates under Proposed** [not-before: 2026-12-22]
   A standing upkeep item, last on purpose: it runs only when nothing above it is claimable.
   For this item ONLY, `docs/wishlist.md`, `CLAUDE.md` "Known Issues" and "Alpha Roadmap", `docs/pricing-strategy.md`,
   the outcomes under Completed Items, review files under `ops/leo-nightly/` and TODO/FIXME comments are candidate
