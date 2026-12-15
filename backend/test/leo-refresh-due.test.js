@@ -37,16 +37,26 @@ function stubModule(resolvedPath, exportsObject) {
 // --- stubs ------------------------------------------------------------------
 
 let enabledEntities = [];
-let stampedDomains = [];
+// Every Entity.findOneAndUpdate the service makes, with the field names it set.
+// Two different writes land here and must never be conflated (LEO-126): the
+// success stamp (leoRefreshLastRun, written only when a crawl finished) and the
+// attempt stamp (leoRefreshLastAttempt, written when one starts).
+let entityUpdates = [];
 
 stubModule(require.resolve(path.join(srcDir, 'models', 'Entity.js')), {
   find: async () => enabledEntities,
   findOne: async () => null,
-  findOneAndUpdate: async (filter) => {
-    stampedDomains.push(filter.domain);
+  findOneAndUpdate: async (filter, update) => {
+    entityUpdates.push({ domain: filter.domain, fields: Object.keys(update || {}) });
     return {};
   },
 });
+
+function updatedWith(field) {
+  return entityUpdates.filter((u) => u.fields.includes(field)).map((u) => u.domain);
+}
+const stampedDomains = () => updatedWith('leoRefreshLastRun');
+const attemptedDomains = () => updatedWith('leoRefreshLastAttempt');
 stubModule(require.resolve(path.join(srcDir, 'models', 'ScrapedPage.js')), {
   find: async () => [],
 });
@@ -60,10 +70,14 @@ let releaseRescrape = null;
 // returns at once, so a predicate that wrongly reports an entity due fails on an
 // assertion rather than hanging the suite on a crawl nobody is going to release.
 let holdCrawl = false;
+// Set where a test needs the crawl to blow up the way a real one does — a
+// Puppeteer launch failure, a site down hard (LEO-126).
+let failRescrape = false;
 stubModule(require.resolve(path.join(srcDir, 'services', 'scraper.js')), {
   rescrapeSite: async () => {
     rescrapeCalls++;
     if (holdCrawl) await new Promise((resolve) => { releaseRescrape = resolve; });
+    if (failRescrape) throw new Error('stub: Failed to launch the browser process');
     return { changedUrls: [], unchangedUrls: [], skippedUrls: [], durationMs: 1 };
   },
 });
@@ -344,6 +358,111 @@ test('a last run stamped in the future holds off rather than risking a double cr
   assert.equal(refreshDecision(e, AT_SLOT).reason, 'future-stamp');
 });
 
+// --- a failed crawl must not become an hourly re-crawl (LEO-126) -------------
+//
+// leoRefreshLastRun is stamped only when a crawl SUCCEEDS. Measuring the
+// catch-up window from it alone meant a crawl that threw left the old stamp in
+// place, so once it aged past 26h the entity read as "slot missed" in every
+// hour that followed — 26h, 27h, 28h… — and one failed daily refresh turned
+// into an indefinite hourly Puppeteer + embedding crawl against a site that was
+// already failing. leoRefreshLastAttempt, stamped when a crawl STARTS, is what
+// holds it; every assertion below is either "a failure is held" or "a failure
+// is still eventually retried".
+
+// What the DB holds after a crawl that started and threw: the previous success
+// stamp untouched and stale, an attempt stamp from the run that failed.
+function failedAt(when, overrides = {}) {
+  return entity({
+    leoRefreshLastRun: new Date(when - 30 * HOUR),
+    leoRefreshLastAttempt: new Date(when),
+    ...overrides,
+  });
+}
+
+test('daily: a crawl that failed is not due again in any of the next 19 hours', () => {
+  const e = failedAt(OFF_SLOT);
+  for (let h = 1; h <= 19; h++) {
+    assert.equal(isDueNow(e, OFF_SLOT + h * HOUR), false, `h+${h} must be held`);
+  }
+  // Including the entity's own 03:00 slot, 16h later — inside the gap guard.
+  assert.equal(new Date(OFF_SLOT + 16 * HOUR).getUTCHours(), 3);
+  assert.equal(isDueNow(e, OFF_SLOT + 16 * HOUR), false);
+
+  const d = refreshDecision(e, OFF_SLOT + HOUR);
+  assert.equal(d.reason, 'gap-guard');
+  assert.equal(d.sinceSource, 'attempt');
+  // The hold has to say what it is waiting on, or it reads as arbitrary.
+  assert.match(d.detail, /never finished/);
+});
+
+test('daily: a failed crawl is still retried — catch-up measured from the attempt', () => {
+  const e = failedAt(OFF_SLOT);
+  assert.equal(isDueNow(e, OFF_SLOT + 25 * HOUR), false, 'inside the catch-up window');
+  assert.equal(isDueNow(e, OFF_SLOT + DAILY_CATCHUP_MS), true);
+  assert.equal(refreshDecision(e, OFF_SLOT + DAILY_CATCHUP_MS).reason, 'catch-up');
+});
+
+test('daily: a crawl that failed at its own hour is retried at that hour the next day', () => {
+  const e = failedAt(AT_SLOT, { leoRefreshLastRun: new Date(AT_SLOT - 24 * HOUR) });
+  assert.equal(isDueNow(e, AT_SLOT + 12 * HOUR), false);
+  const d = refreshDecision(e, AT_SLOT + DAY);
+  assert.equal(d.due, true);
+  assert.equal(d.reason, 'hour-match');
+  assert.equal(d.sinceSource, 'attempt');
+});
+
+test('a healthy run is unchanged: the success stamp is the later of the two', () => {
+  // Both stamps are written on a working refresh, the attempt first and the
+  // success when the crawl returns, so the later one — and the one every
+  // window reads — is always the success.
+  const e = entity({
+    leoRefreshLastAttempt: new Date(AT_SLOT - 23 * HOUR - 40 * 60 * 1000),
+    leoRefreshLastRun: new Date(AT_SLOT - 23 * HOUR),
+  });
+  const d = refreshDecision(e, AT_SLOT);
+  assert.equal(d.due, true);
+  assert.equal(d.reason, 'hour-match');
+  assert.equal(d.sinceSource, 'run');
+  assert.match(d.detail, /last run/);
+});
+
+test('an entity whose very first refresh failed waits for its slot, not the next hour', () => {
+  const e = entity({ leoRefreshLastRun: null, leoRefreshLastAttempt: new Date(AT_SLOT) });
+  const held = refreshDecision(e, AT_SLOT + HOUR);
+  assert.equal(held.due, false);
+  assert.equal(held.reason, 'gap-guard');
+  assert.equal(held.sinceSource, 'attempt');
+  assert.equal(isDueNow(e, AT_SLOT + DAY), true, 'and it tries again at its own hour');
+});
+
+test('no stamp of either kind still reads as never refreshed', () => {
+  assert.equal(refreshDecision(entity(), OFF_SLOT).sinceSource, 'never');
+  assert.equal(refreshDecision(entity(), OFF_SLOT).reason, 'awaiting-first-slot');
+  assert.equal(refreshDecision(entity(), AT_SLOT).reason, 'first-run');
+});
+
+test('an unreadable attempt stamp falls back to the success stamp, it does not wedge the entity', () => {
+  const e = entity({
+    leoRefreshLastRun: new Date(OFF_SLOT - 30 * HOUR),
+    leoRefreshLastAttempt: 'not a date',
+  });
+  const d = refreshDecision(e, OFF_SLOT);
+  assert.equal(d.due, true);
+  assert.equal(d.reason, 'catch-up');
+  assert.equal(d.sinceSource, 'run');
+});
+
+test('weekly: a failed crawl is held for the weekly gap, caught up 8d after the attempt', () => {
+  const e = entity({
+    leoRefreshFrequency: 'weekly',
+    leoRefreshLastRun: new Date(OFF_SLOT - 9 * DAY),
+    leoRefreshLastAttempt: new Date(OFF_SLOT),
+  });
+  assert.equal(isDueNow(e, OFF_SLOT + 5 * DAY), false, 'inside the 6d gap guard');
+  assert.equal(isDueNow(e, OFF_SLOT + 7 * DAY), false, 'past the gap, inside the 8d catch-up window');
+  assert.equal(isDueNow(e, OFF_SLOT + WEEKLY_CATCHUP_MS), true);
+});
+
 // --- re-entrancy -------------------------------------------------------------
 
 function fakeIo() {
@@ -355,7 +474,7 @@ test('two overlapping ticks start exactly one crawl, and the second says why it 
   rescrapeCalls = 0;
   releaseRescrape = null;
   holdCrawl = true;
-  stampedDomains = [];
+  entityUpdates = [];
   enabledEntities = [entity({ domain: 'overlap.example.com' })];
 
   const lines = [];
@@ -386,7 +505,7 @@ test('two overlapping ticks start exactly one crawl, and the second says why it 
   assert.equal(second.ran, false);
   assert.equal(second.reason, 'in-flight');
   assert.equal(rescrapeCalls, 1);
-  assert.deepEqual(stampedDomains, ['overlap.example.com']);
+  assert.deepEqual(stampedDomains(), ['overlap.example.com']);
   assert.ok(
     lines.some((l) => l.includes('re-entrancy') && l.includes('still running')),
     `expected a re-entrancy line, got:\n${lines.join('\n')}`
@@ -397,7 +516,7 @@ test('the flag is released, so the next tick after a crawl finishes runs normall
   rescrapeCalls = 0;
   releaseRescrape = null;
   holdCrawl = true;
-  stampedDomains = [];
+  entityUpdates = [];
   enabledEntities = [entity({ domain: 'again.example.com' })];
 
   const run = runHourlyTick(fakeIo(), AT_SLOT);
@@ -445,4 +564,49 @@ test('a tick with nothing due neither crawls nor leaves the flag raised', async 
   assert.equal(rescrapeCalls, 0);
   const again = await runHourlyTick(fakeIo(), AT_SLOT);
   assert.equal(again.reason, 'none-due');
+});
+
+test('a crawl that throws stamps the attempt and not the success (LEO-126)', async () => {
+  rescrapeCalls = 0;
+  holdCrawl = false;
+  failRescrape = true;
+  entityUpdates = [];
+  // Stale success stamp: 30h old, so the catch-up arm claims it once — which
+  // is correct. What must not happen is it claiming it again next hour.
+  const broken = entity({ domain: 'broken.example.com', leoRefreshLastRun: new Date(OFF_SLOT - 30 * HOUR) });
+  enabledEntities = [broken];
+
+  const lines = [];
+  const realLog = console.log;
+  const realError = console.error;
+  console.log = (...args) => { lines.push(args.join(' ')); };
+  console.error = (...args) => { lines.push(args.join(' ')); };
+  let result;
+  try {
+    result = await runHourlyTick(fakeIo(), OFF_SLOT);
+  } finally {
+    console.log = realLog;
+    console.error = realError;
+    failRescrape = false;
+  }
+
+  assert.equal(result.due, 1);
+  assert.equal(rescrapeCalls, 1);
+  assert.deepEqual(attemptedDomains(), ['broken.example.com']);
+  assert.deepEqual(stampedDomains(), [], 'a crawl that threw must not stamp a success');
+  assert.ok(
+    lines.some((l) => l.includes('Failed for broken.example.com')),
+    `expected the failure to be logged, got:\n${lines.join('\n')}`
+  );
+  assert.ok(
+    lines.some((l) => l.includes('attempt stamped') && l.includes('source:')),
+    `expected the light tier to name the attempt stamp's source, got:\n${lines.join('\n')}`
+  );
+
+  // And what the DB holds after that tick is held in every following hour,
+  // instead of starting another Puppeteer crawl at 31h, 32h, 33h…
+  const afterFailure = { ...broken, leoRefreshLastAttempt: new Date(OFF_SLOT) };
+  for (let h = 1; h <= 19; h++) {
+    assert.equal(isDueNow(afterFailure, OFF_SLOT + h * HOUR), false, `h+${h} must be held`);
+  }
 });

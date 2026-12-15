@@ -167,6 +167,13 @@ const entitySchema = new mongoose.Schema(
     // the weekly gap, so a site nobody is paying to re-crawl is never hit daily.
     leoRefreshFrequency: { type: String, enum: ['daily', 'weekly'], default: 'weekly' },
     leoRefreshLastRun: { type: Date },
+    // When a refresh last STARTED, written whether or not it finished (LEO-126).
+    // services/leoRefresh.js measures its gap guard and catch-up window from the
+    // later of this and leoRefreshLastRun, so a crawl that throws — or a
+    // container restart that kills it mid-flight — no longer leaves a stale
+    // success stamp that makes the entity due in every subsequent hour.
+    // Optional, server-written, and absent from the dashboard PATCH allowlist.
+    leoRefreshLastAttempt: { type: Date },
     ragThreshold: { type: Number, default: 0.75, min: 0.5, max: 0.95 },
     // Low-confidence hedging band above ragThreshold (LEO-038); 0 disables
     lowConfidenceBand: { type: Number, default: 0.05, min: 0, max: 0.2 },
