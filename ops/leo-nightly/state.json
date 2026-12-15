@@ -130,7 +130,7 @@
     "LEO-123": {
       "order": 8,
       "title": "The fix only disarms the document-level hotkey handler while the drawer is hidden; the other half…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-123",

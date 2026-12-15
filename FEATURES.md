@@ -200,14 +200,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
   reached-but-partially-failing Netlify — exactly the default-deny outcome the item exists to
   avoid (and the detail string reads 'which answers 0'). Its fix is in a path routine runs may not
   change, so it waits for an interactive session.
-- [x] **(LEO-123) The fix only disarms the document-level hotkey handler while the drawer is hidden; the other half…**
-  Found by the grader of LEO-111 (medium, widget/chatbot.js:918). The fix only disarms the
-  document-level hotkey handler while the drawer is hidden; the other half of the same leak
-  remains — with the drawer open (it is a floating panel, the host page stays interactive) a
-  `y`/`n`/`1`-`4`, or Enter in 'select' behavior with a pendingValue, typed into the HOST page's
-  own form field is still preventDefault()ed and silently POSTed to /chat, because `e.target ===
-  input` only exempts the widget's own input and no check excludes editable targets outside the
-  widget.
 - [ ] **(LEO-124) honorRobots is unreachable through the API and is silently reverted: it is absent from FIELD_RULE…**
   Found by the grader of LEO-071 (medium, backend/src/services/entitySettings.js:63).
   `honorRobots` is unreachable through the API and is silently reverted: it is absent from
@@ -795,6 +787,14 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-123) The fix only disarms the document-level hotkey handler while the drawer is hidden; the other half…** (routine 2026-12-14, 930a0a8)
+  Found by the grader of LEO-111 (medium, widget/chatbot.js:918). The fix only disarms the
+  document-level hotkey handler while the drawer is hidden; the other half of the same leak
+  remains — with the drawer open (it is a floating panel, the host page stays interactive) a
+  `y`/`n`/`1`-`4`, or Enter in 'select' behavior with a pendingValue, typed into the HOST page's
+  own form field is still preventDefault()ed and silently POSTed to /chat, because `e.target ===
+  input` only exempts the widget's own input and no check excludes editable targets outside the
+  widget.
 - [x] **(LEO-122) announce(msg.textContent) flattens the rendered markdown DOM with no separator between block elem…** (routine 2026-12-14, 9efb49c)
   Found by the grader of LEO-113 (medium, widget/chatbot.js:841). announce(msg.textContent)
   flattens the rendered markdown DOM with no separator between block elements, so a reply with
