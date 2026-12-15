@@ -180,6 +180,64 @@
   // The region sits inside the drawer on purpose: hidden subtrees are out of the
   // accessibility tree, so a reply landing while the widget is closed stays as
   // silent as it is invisible.
+  // A rendered reply is a tree of block elements, and textContent knows nothing
+  // about them: it concatenates the text nodes with no separator at all, so
+  // <li>rye</li><li>sourdough</li> is handed to the screen reader as "ryesourdough"
+  // and two paragraphs run together as "...9-5.Anything else?" (LEO-122). Walk the
+  // tree instead, take one segment per block element, and join the segments with a
+  // full stop unless the previous one already closed itself — which is what makes
+  // a bulleted or multi-paragraph reply actually get SPOKEN as prose, the promise
+  // LEO-113 only kept for the single-paragraph case.
+  const SPOKEN_BLOCKS = new Set([
+    'P', 'DIV', 'UL', 'OL', 'LI', 'BR', 'BLOCKQUOTE', 'PRE',
+    'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TABLE', 'TR', 'TD', 'TH',
+  ]);
+  // Anything that already ends a clause: adding "." after it would make a screen
+  // reader read "9-5.." and lose the question mark's rising intonation.
+  const CLOSES_ITSELF = /[.!?:;,\u2026]$/;
+
+  function spokenSegments(node) {
+    const segments = [];
+    let buffer = '';
+    const flush = () => {
+      const seg = buffer.replace(/\s+/g, ' ').trim();
+      if (seg) segments.push(seg);
+      buffer = '';
+    };
+    const walk = (parent) => {
+      for (const child of parent.childNodes) {
+        if (child.nodeType === 3) { buffer += child.nodeValue; continue; }
+        if (child.nodeType !== 1) continue;
+        if (SPOKEN_BLOCKS.has(child.tagName)) {
+          // A block ends the segment before it and starts a fresh one after, so
+          // nesting (<ul> inside a <div>, <li> inside the <ul>) costs nothing but
+          // empty flushes.
+          flush();
+          walk(child);
+          flush();
+        } else {
+          // strong / em / code / a / span are part of the sentence around them.
+          walk(child);
+        }
+      }
+    };
+    walk(node);
+    flush();
+    return segments;
+  }
+
+  function spokenText(node) {
+    const segments = spokenSegments(node);
+    if (segments.length > 1) {
+      debug('normal', `joining ${segments.length} block elements into one announcement` +
+        ` — source: spokenText(${node.className || node.tagName})`);
+    }
+    return segments.reduce((acc, seg) => {
+      if (!acc) return seg;
+      return CLOSES_ITSELF.test(acc) ? `${acc} ${seg}` : `${acc}. ${seg}`;
+    }, '');
+  }
+
   let announceTimer = null;
   let announceQueue = '';
 
@@ -836,9 +894,11 @@
     messagesEl.appendChild(msg);
     messagesEl.scrollTop = messagesEl.scrollHeight;
     // The visitor's own bubble is never announced — they just typed it. Announce
-    // msg.textContent, not `text`: for an assistant message `text` is markdown,
-    // which a screen reader would read out as punctuation (LEO-113).
-    if (role === 'assistant' || role === 'owner_reply') announce(msg.textContent, `appendMessage(${role})`);
+    // the rendered text, not `text`: for an assistant message `text` is markdown,
+    // which a screen reader would read out as punctuation (LEO-113). spokenText,
+    // not msg.textContent, so the block elements that rendering produced keep a
+    // separator between them (LEO-122).
+    if (role === 'assistant' || role === 'owner_reply') announce(spokenText(msg), `appendMessage(${role})`);
   }
 
   // --- Interactive option buttons ---
