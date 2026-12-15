@@ -26,6 +26,10 @@
  *      hotkey handler, so a `y`/`n`/`1`-`4` typed into the host page's own
  *      fields is neither swallowed nor posted to /chat — while the pills
  *      themselves survive the close, ready for when the visitor reopens
+ *  9b. LEO-123: the open drawer is a floating panel over a live host page, so
+ *      it does not own those keys either when they are typed into the host
+ *      page's own <input> or contenteditable — nor Enter there while a choice
+ *      is pending under 'select' behaviour. Aimed anywhere else, they still work
  *  11. LEO-113: the screen-reader live region is #leo-announcer and is scoped
  *      to messages that newly ARRIVED — restoring a transcript announces none
  *      of it, the "…" typing bubble and the visitor's own message are never
@@ -454,9 +458,95 @@ try {
   const sentByHotkey = fetchCalls.filter((c) => c.method === 'POST' && c.url.endsWith('/chat')).pop();
   check(!!sentByHotkey && JSON.parse(sentByHotkey.body).message === 'Yes',
     `the reopened hotkey posts the option it names (got ${sentByHotkey && JSON.parse(sentByHotkey.body).message})`);
+
+  // 9b. LEO-123: the other half of the same leak. The drawer is a floating
+  //     panel and the host page stays interactive behind it, so an OPEN drawer
+  //     does not make every keystroke on the page the widget's either. The
+  //     handler exempted `e.target === input` — the widget's own field — and
+  //     nothing else, so a `y` typed into the customer's own form while the
+  //     pills were visible was still preventDefault()ed and silently POSTed.
+  const renderPills = async () => {
+    if (drawer.hidden) { bubble.click(); await flush(); }
+    chatHandler = () => Promise.resolve(json({ reply: 'Shall I book you in?', options: ['Yes', 'No'] }));
+    doc.getElementById('leo-input').value = 'Can I book?';
+    doc.getElementById('leo-send').click();
+    await settle();
+    chatHandler = null;
+  };
+
+  await renderPills();
+  check(!drawer.hidden && doc.querySelectorAll('.leo-option-btn').length === 2,
+    'precondition: two pills are showing in an OPEN drawer');
+  check(doc.getElementById('leo-widget').contains(hostInput) === false,
+    'precondition: the stand-in host field is outside #leo-widget');
+
+  const postsBeforeHostKey = chatPosts();
+  const openHostKey = pressKey('y', hostInput);
+  await settle();
+  check(chatPosts() === postsBeforeHostKey,
+    "a hotkey typed into a host-page <input> with the drawer OPEN posts nothing");
+  check(openHostKey.defaultPrevented === false,
+    "that keypress is not preventDefault()ed — the host field still gets its character");
+  check(doc.querySelectorAll('.leo-option-selected').length === 0,
+    'a hotkey from a host-page field highlights no option');
+  check(doc.querySelectorAll('.leo-option-btn').length === 2,
+    'the pills stay pending after a host-page keystroke');
+
+  // A rich-text editor is the same leak without an <input> to match on: the
+  // event target is a descendant of the contenteditable host, not the host.
+  const hostEditor = doc.createElement('div');
+  hostEditor.setAttribute('contenteditable', 'true');
+  const editorChild = doc.createElement('span');
+  editorChild.textContent = 'draft';
+  hostEditor.appendChild(editorChild);
+  doc.body.appendChild(hostEditor);
+  const editorKey = pressKey('y', editorChild);
+  await settle();
+  check(chatPosts() === postsBeforeHostKey,
+    'a hotkey typed inside a host-page contenteditable posts nothing');
+  check(editorKey.defaultPrevented === false,
+    'that keypress is not preventDefault()ed either — it reaches the host editor');
+  hostEditor.remove();
+
+  // ...and the open-drawer guard must not have disabled the feature either:
+  // the same key, not aimed at a host field, still answers the pill.
+  const widgetKey = pressKey('y');
+  await settle();
+  check(chatPosts() === postsBeforeHostKey + 1,
+    'the same hotkey still answers the pill when it is not typed into a host field');
+  check(widgetKey.defaultPrevented === true,
+    'a hotkey the open drawer owns is still preventDefault()ed');
+
+  // 9b-ii. The Enter half, under 'select' hotkey behaviour: a pending choice
+  //        turns Enter into a send, and Enter pressed in the host page's own
+  //        field must not trigger it (submitting their form is Enter's job).
+  win.localStorage.setItem('leo_hotkey_behavior', 'select');
+  await renderPills();
+  pressKey('y');
+  await settle();
+  check(doc.querySelectorAll('.leo-option-selected').length === 1,
+    "precondition: 'select' behaviour highlights the choice and waits for Enter");
+  const postsBeforePendingEnter = chatPosts();
+  const hostEnter = pressKey('Enter', hostInput);
+  await settle();
+  check(chatPosts() === postsBeforePendingEnter,
+    'Enter in a host-page field with a pending choice posts nothing');
+  check(hostEnter.defaultPrevented === false,
+    "that Enter is not preventDefault()ed — the host page's own form can still submit");
+  check(doc.querySelectorAll('.leo-option-selected').length === 1,
+    'the pending choice is still pending after that Enter');
+  const widgetEnter = pressKey('Enter');
+  await settle();
+  check(chatPosts() === postsBeforePendingEnter + 1,
+    'Enter outside a host field still confirms the pending choice');
+  check(widgetEnter.defaultPrevented === true, 'the confirming Enter is preventDefault()ed');
+  const sentByEnter = fetchCalls.filter((c) => c.method === 'POST' && c.url.endsWith('/chat')).pop();
+  check(!!sentByEnter && JSON.parse(sentByEnter.body).message === 'Yes',
+    `the confirming Enter posts the pending option (got ${sentByEnter && JSON.parse(sentByEnter.body).message})`);
+  win.localStorage.removeItem('leo_hotkey_behavior');
   hostInput.remove();
 
-  // 9b. LEO-069: an option label is model output, shaped by scraped page content
+  // 9c. LEO-069: an option label is model output, shaped by scraped page content
   //     and by what the visitor typed. It used to be interpolated into
   //     btn.innerHTML, so a label holding a tag ran inside the customer's page.
   //     The pill must show the label as literal text and build no element from it.
