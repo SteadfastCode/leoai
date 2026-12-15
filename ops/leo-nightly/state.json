@@ -454,10 +454,10 @@
     "LEO-120": {
       "order": 26,
       "title": "Backlog audit: file new candidates under Proposed",
-      "status": "claimed",
+      "status": "pending",
       "attempts": 1,
       "cluster": null,
-      "branch": "routine/item/LEO-120",
+      "branch": null,
       "dependsOn": [],
       "needsHuman": false,
       "proposed": false,
@@ -466,8 +466,8 @@
       "coldReview": false,
       "notBefore": "2026-11-03",
       "claimedAtUtc": "2026-12-15T02:54:45.228Z",
-      "runId": "2026-12-15T02:52:43.176Z",
-      "lastFail": null
+      "runId": null,
+      "lastFail": "abandoned"
     },
     "LEO-130": {
       "order": 27,
