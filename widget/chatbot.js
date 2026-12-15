@@ -966,7 +966,23 @@
     return num >= 1 && num <= options.length ? options[num - 1] : null;
   }
 
-  // Hotkey handler — active only when options are showing IN AN OPEN DRAWER.
+  // True for a control that turns a keystroke into text of its own: the host
+  // page's search box, its comment textarea, its rich-text editor. happy-dom
+  // (and older engines) report `isContentEditable` false even on a
+  // contenteditable host, so the attribute is read as well — off the nearest
+  // ancestor carrying it, because the event target inside an editor is usually
+  // a descendant, not the editable root itself.
+  function isEditableTarget(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.isContentEditable) return true;
+    const tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    const host = typeof el.closest === 'function' && el.closest('[contenteditable]');
+    return !!host && (host.getAttribute('contenteditable') || 'true').toLowerCase() !== 'false';
+  }
+
+  // Hotkey handler — active only when options are showing IN AN OPEN DRAWER and
+  // the keystroke is not one the host page's own field is collecting.
   // The listener sits on document so a pill can be answered without first
   // clicking into the widget, which also means it hears keys typed anywhere on
   // the host page. Every path that closes the drawer — Escape, the close
@@ -976,17 +992,34 @@
   // Without the `drawer.hidden` test, `y`/`n` (or `1`-`4`) typed into the HOST
   // page's own form fields after closing the widget was preventDefault()ed and
   // silently POSTed to /chat as the visitor's answer (LEO-111).
+  //
+  // The drawer being open does not make the keystroke the widget's either: it is
+  // a floating panel, the host page stays interactive behind it, and `e.target
+  // === input` exempts only the widget's own field. So a `y`/`n`/`1`-`4` — or
+  // Enter in 'select' behaviour with a pending choice — typed into the
+  // customer's own form leaked exactly the same way with the widget open
+  // (LEO-123). #leo-input is the one editable inside the widget today and it has
+  // its own handler, so the containment test changes nothing now; it is there so
+  // a second field in the drawer cannot silently go deaf to its own hotkeys.
   document.addEventListener('keydown', (e) => {
     if (!activeOptions || e.target === input) return;
     const { options, pendingValue } = activeOptions;
     const behavior = localStorage.getItem('leo_hotkey_behavior') || 'immediate';
     const matched = optionForKey(e.key, activeOptions);
+    // Logged only for the keys this handler would otherwise have claimed, so
+    // ordinary typing on the host page stays quiet even at light tier.
+    const owned = !!matched || (e.key === 'Enter' && behavior === 'select' && !!pendingValue);
 
     if (drawer.hidden) {
-      // Logged only for the keys this handler would otherwise have claimed, so
-      // ordinary typing on the host page stays quiet even at light tier.
-      if (matched || (e.key === 'Enter' && behavior === 'select' && pendingValue)) {
+      if (owned) {
         debug('light', `hotkey "${e.key}" ignored — source: drawer is closed; the ${options.length} pending options stay rendered for reopen`);
+      }
+      return;
+    }
+
+    if (isEditableTarget(e.target) && !container.contains(e.target)) {
+      if (owned) {
+        debug('light', `hotkey "${e.key}" ignored — source: focus is in <${String(e.target.tagName).toLowerCase()}> on the host page, outside #leo-widget; the keystroke belongs to that field, the ${options.length} options stay pending`);
       }
       return;
     }
