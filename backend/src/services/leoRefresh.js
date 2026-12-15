@@ -17,9 +17,21 @@
 // scheduled hour comes back within reach. Roughly-on-time beats silently
 // skipped; double-crawling an entity is the one thing the guard will not allow.
 //
-// An entity that has NEVER refreshed is not caught up — it has missed nothing,
-// and a crawl the instant LeoRefresh is switched on is not what the hour
-// setting means. It waits for its scheduled hour.
+// An entity that has never refreshed OR attempted is not caught up — it has
+// missed nothing, and a crawl the instant LeoRefresh is switched on is not what
+// the hour setting means. It waits for its scheduled hour.
+//
+// What the windows are measured FROM (LEO-126). Both arms used to read
+// leoRefreshLastRun, which is only written when a refresh succeeds, so a crawl
+// that threw left the previous stamp in place: once that stamp aged past the
+// catch-up window the entity was due again in EVERY hour (26h, 27h, 28h…) and
+// one failed daily refresh became an indefinite hourly re-crawl at full
+// Puppeteer + embedding cost — against a site that was already failing. The
+// windows now measure from the later of leoRefreshLastRun and
+// leoRefreshLastAttempt, the latter stamped when a refresh STARTS, so a failed
+// or killed crawl waits for its next scheduled hour exactly as it did before
+// the catch-up arm existed. Nothing changes for a healthy entity: its success
+// stamp is always the later of the two.
 //
 // The cadence cap (LEO-134). Weekly is the default everywhere now, and an
 // entity that is enabled WITHOUT a leoRefreshSubscriptionId — a superadmin
@@ -103,14 +115,35 @@ function formatHour(hour) {
   return `${String(hour).padStart(2, '0')}:00 UTC`;
 }
 
-// null means "never refreshed" — which includes an unreadable stamp: a decision
+// null means "no usable stamp" — which includes an unreadable one: a decision
 // made from a NaN would compare false against every window and wedge the entity
-// out of the schedule entirely, the exact failure this item exists to fix.
-function lastRunMs(entity) {
-  const raw = entity?.leoRefreshLastRun;
+// out of the schedule entirely, the exact failure LEO-077 existed to fix.
+function stampMs(raw) {
   if (!raw) return null;
   const t = new Date(raw).getTime();
   return Number.isFinite(t) ? t : null;
+}
+
+/**
+ * The stamp the windows are measured from, and WHICH field it came from
+ * (LEO-126): `{ at, source }`, source one of 'run' | 'attempt' | 'never'.
+ *
+ * `leoRefreshLastRun` is written only on success; `leoRefreshLastAttempt` is
+ * written when a refresh starts, succeed or not. Taking the later of the two
+ * means a crawl that threw — Puppeteer refusing to launch, the site down hard,
+ * a Mongo error in persistRescrapeResult — or one the container killed
+ * mid-flight still holds the entity for the same gap a success would, instead
+ * of leaving a stale success stamp that the catch-up arm re-reads every hour.
+ *
+ * On the healthy path the success stamp is written after the attempt stamp, so
+ * `source` is 'run' and nothing about a working entity's schedule changes.
+ */
+function scheduleStamp(entity) {
+  const run = stampMs(entity?.leoRefreshLastRun);
+  const attempt = stampMs(entity?.leoRefreshLastAttempt);
+  if (run === null && attempt === null) return { at: null, source: 'never' };
+  if (run === null || (attempt !== null && attempt > run)) return { at: attempt, source: 'attempt' };
+  return { at: run, source: 'run' };
 }
 
 /**
@@ -140,21 +173,24 @@ function effectiveSchedule(entity) {
 
 /**
  * Why this entity is (or is not) due right now:
- * `{ due, reason, detail, frequency, requestedFrequency, capped }`.
+ * `{ due, reason, detail, frequency, requestedFrequency, capped, sinceSource }`.
  * Pure — `now` is injected, nothing is read from the DB. `reason` is a stable
- * slug for logs and tests; `detail` is the human half of the light-tier line.
+ * slug for logs and tests; `detail` is the human half of the light-tier line;
+ * `sinceSource` names the field the elapsed time was measured from (LEO-126).
  */
 function refreshDecision(entity, now = Date.now()) {
   const schedule = effectiveSchedule(entity);
+  const activity = scheduleStamp(entity);
   return {
-    ...dueDecision(entity, now, schedule),
+    ...dueDecision(entity, now, schedule, activity),
     frequency: schedule.frequency,
     requestedFrequency: schedule.requested,
     capped: schedule.capped,
+    sinceSource: activity.source,
   };
 }
 
-function dueDecision(entity, now, schedule) {
+function dueDecision(entity, now, schedule, activity) {
   const e = entity || {};
   if (!e.leoRefreshEnabled) {
     return { due: false, reason: 'disabled', detail: 'LeoRefresh is off for this entity' };
@@ -173,7 +209,7 @@ function dueDecision(entity, now, schedule) {
 
   const nowHour = new Date(now).getUTCHours();
   const onSchedule = nowHour === hour;
-  const last = lastRunMs(e);
+  const { at: last, source } = activity || scheduleStamp(e);
 
   if (last === null) {
     return onSchedule
@@ -181,20 +217,28 @@ function dueDecision(entity, now, schedule) {
       : { due: false, reason: 'awaiting-first-slot', detail: `never refreshed; holding for ${formatHour(hour)} (now ${formatHour(nowHour)})` };
   }
 
+  // Names the FIELD every window message below is measured from, so a hold is
+  // never reported without saying what it is waiting on (LEO-126). A refresh
+  // that started and never stamped a success is the whole reason the entity is
+  // being held, and the log line has to say so or the hold looks arbitrary.
+  const stamp = source === 'attempt'
+    ? 'last attempt (started, never finished — it failed or the process died mid-crawl)'
+    : 'last run';
+
   const elapsed = now - last;
   if (elapsed < 0) {
-    return { due: false, reason: 'future-stamp', detail: `last run is stamped ${formatGap(-elapsed)} in the future (clock skew) — holding off rather than risk a double crawl` };
+    return { due: false, reason: 'future-stamp', detail: `${stamp} is stamped ${formatGap(-elapsed)} in the future (clock skew) — holding off rather than risk a double crawl` };
   }
   if (elapsed < gapMs) {
-    return { due: false, reason: 'gap-guard', detail: `last run ${formatGap(elapsed)} ago, inside the ${formatGap(gapMs)} ${weekly ? 'weekly' : 'daily'} gap guard${because}` };
+    return { due: false, reason: 'gap-guard', detail: `${stamp} ${formatGap(elapsed)} ago, inside the ${formatGap(gapMs)} ${weekly ? 'weekly' : 'daily'} gap guard${because}` };
   }
   if (onSchedule) {
-    return { due: true, reason: 'hour-match', detail: `${formatHour(nowHour)} is its scheduled hour; last run ${formatGap(elapsed)} ago` };
+    return { due: true, reason: 'hour-match', detail: `${formatHour(nowHour)} is its scheduled hour; ${stamp} ${formatGap(elapsed)} ago` };
   }
   if (elapsed >= catchUpMs) {
-    return { due: true, reason: 'catch-up', detail: `catch-up after ${formatGap(elapsed)} — its ${formatHour(hour)} slot was missed and the ${formatGap(catchUpMs)} window has passed${because}` };
+    return { due: true, reason: 'catch-up', detail: `catch-up after ${formatGap(elapsed)} since ${stamp} — its ${formatHour(hour)} slot was missed and the ${formatGap(catchUpMs)} window has passed${because}` };
   }
-  return { due: false, reason: 'off-schedule', detail: `${formatHour(nowHour)} is not its ${formatHour(hour)} slot, and last run ${formatGap(elapsed)} ago is inside the ${formatGap(catchUpMs)} catch-up window${because}` };
+  return { due: false, reason: 'off-schedule', detail: `${formatHour(nowHour)} is not its ${formatHour(hour)} slot, and ${stamp} ${formatGap(elapsed)} ago is inside the ${formatGap(catchUpMs)} catch-up window${because}` };
 }
 
 /** Boolean half of refreshDecision. `now` is injected so this stays testable. */
@@ -254,6 +298,16 @@ async function runRefreshForEntity(entity, io) {
   scrapeRegistry.begin(domain, { url, name: entity.name, mode: 'rescrape', source: 'leorefresh' });
 
   try {
+    // Stamped BEFORE the crawl, not after it (LEO-126). The due calculation
+    // measures its gap guard and catch-up window from the later of this and
+    // leoRefreshLastRun, so a crawl that throws — or one a Railway redeploy
+    // kills mid-flight, which writes no stamp at all from the catch block —
+    // still holds this entity until its next scheduled hour instead of coming
+    // up due in every hour from here on. leoRefreshLastRun below stays the
+    // success-only stamp the dashboard shows as "Last run".
+    await Entity.findOneAndUpdate({ domain }, { leoRefreshLastAttempt: new Date() });
+    debug('light', `${domain}: attempt stamped — source: a refresh is starting; this stamp is what holds the schedule if the crawl never finishes`);
+
     const storedPages = await ScrapedPage.find({ domain });
     const broadcastedIo = makeBroadcastIo(io, domain);
     // LEO-141 — previous crawl's site-wide fingerprints + cached Pass-1 selectors
@@ -284,6 +338,8 @@ async function runRefreshForEntity(entity, io) {
       : '';
     console.log(`[LeoRefresh] Done ${domain} — ${summary.pagesChanged} pages changed in ${summary.durationFormatted}${lost ? `, ${lost} not learned` : ''}${rendering}`);
   } catch (err) {
+    // The attempt stamp above is already written, so this entity now waits for
+    // its next scheduled hour rather than retrying every hour (LEO-126).
     console.error(`[LeoRefresh] Failed for ${domain}:`, err.message);
     io.to(`domain:${domain}`).emit('scrape_complete', { success: false, source: 'leorefresh', error: err.message });
   } finally {
@@ -319,7 +375,7 @@ async function runHourlyTick(io, now = Date.now()) {
       if (decision.capped) {
         debug('light', `${entity.domain}: cadence held to weekly — source: leoRefreshEnabled with no leoRefreshSubscriptionId (comped), requested ${decision.requestedFrequency}`);
       }
-      debug('verbose', `${entity.domain}: frequency=${decision.frequency}${decision.capped ? ` (requested ${decision.requestedFrequency})` : ''} hour=${entity.leoRefreshHour ?? DEFAULT_HOUR_UTC} lastRun=${entity.leoRefreshLastRun ? new Date(entity.leoRefreshLastRun).toISOString() : 'never'}`);
+      debug('verbose', `${entity.domain}: frequency=${decision.frequency}${decision.capped ? ` (requested ${decision.requestedFrequency})` : ''} hour=${entity.leoRefreshHour ?? DEFAULT_HOUR_UTC} lastRun=${entity.leoRefreshLastRun ? new Date(entity.leoRefreshLastRun).toISOString() : 'never'} lastAttempt=${entity.leoRefreshLastAttempt ? new Date(entity.leoRefreshLastAttempt).toISOString() : 'never'} measuredFrom=${decision.sinceSource}`);
       if (decision.due) due.push(entity);
     }
 
