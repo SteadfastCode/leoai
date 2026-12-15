@@ -200,7 +200,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
   reached-but-partially-failing Netlify — exactly the default-deny outcome the item exists to
   avoid (and the detail string reads 'which answers 0'). Its fix is in a path routine runs may not
   change, so it waits for an interactive session.
-- [ ] **(LEO-122) announce(msg.textContent) flattens the rendered markdown DOM with no separator between block elem…**
+- [x] **(LEO-122) announce(msg.textContent) flattens the rendered markdown DOM with no separator between block elem…**
   Found by the grader of LEO-113 (medium, widget/chatbot.js:841). announce(msg.textContent)
   flattens the rendered markdown DOM with no separator between block elements, so a reply with
   bullets or multiple paragraphs is announced as run-together words
