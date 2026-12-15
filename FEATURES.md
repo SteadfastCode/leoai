@@ -192,14 +192,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
   a second $10/mo add-on subscription (and conversely a comped entity gets 409 'already active'
   and can never actually subscribe, while cancel 400s for lack of a subscription id). Its fix is
   in a path routine runs may not change, so it waits for an interactive session.
-- [x] **(LEO-126) The catch-up arm keys off leoRefreshLastRun, which runRefreshForEntity only stamps on success (li…**
-  Found by the grader of LEO-077 (medium, backend/src/services/leoRefresh.js:146). The catch-up
-  arm keys off `leoRefreshLastRun`, which `runRefreshForEntity` only stamps on success (line 184;
-  the failure path at line 208 just logs), so an entity whose rescrape throws — Puppeteer launch
-  failure, site down hard, a Mongo error in `persistRescrapeResult` — becomes due again every
-  single hour once the stale stamp passes the 26h window (26h, 27h, 28h…), turning one failed
-  daily refresh into an indefinite hourly re-crawl with full Puppeteer + embedding cost; before
-  this change a failed run simply waited for the next day's scheduled hour.
 - [ ] **(LEO-121) checkApp reports status: asset.status (0) when only the hashed-bundle probe transport-fails, even…** [needs-human]
   Found by the grader of LEO-095 (medium, ops/leo-nightly/smoke.mjs:106). checkApp reports
   `status: asset.status` (0) when only the hashed-bundle probe transport-fails, even though the
@@ -810,6 +802,14 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-126) The catch-up arm keys off leoRefreshLastRun, which runRefreshForEntity only stamps on success (li…** (routine 2026-12-14, c3c1ae8)
+  Found by the grader of LEO-077 (medium, backend/src/services/leoRefresh.js:146). The catch-up
+  arm keys off `leoRefreshLastRun`, which `runRefreshForEntity` only stamps on success (line 184;
+  the failure path at line 208 just logs), so an entity whose rescrape throws — Puppeteer launch
+  failure, site down hard, a Mongo error in `persistRescrapeResult` — becomes due again every
+  single hour once the stale stamp passes the 26h window (26h, 27h, 28h…), turning one failed
+  daily refresh into an indefinite hourly re-crawl with full Puppeteer + embedding cost; before
+  this change a failed run simply waited for the next day's scheduled hour.
 - [x] **(LEO-125) Correction (1) replaces a true statement with a false one: in query casting mongoose does not han…** (routine 2026-12-14, d30b6a8)
   Found by the grader of LEO-080 (high, FEATURES.md:423). Correction (1) replaces a true statement
   with a false one: in query casting mongoose does not hand an array to `castString` at all —

@@ -112,7 +112,7 @@
     "LEO-126": {
       "order": 7,
       "title": "The catch-up arm keys off leoRefreshLastRun, which runRefreshForEntity only stamps on success (li…",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-126",
