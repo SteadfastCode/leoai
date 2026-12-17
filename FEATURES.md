@@ -141,40 +141,6 @@ This section has no gate of its own, which is the only honest place to put it ba
 It sits above "## Block L — Backlog upkeep" on purpose: returned work should go before the
 standing audit, which is last so it runs only when nothing else is claimable.
 
-- [x] **(LEO-171) Email does nothing on a fresh deploy: Resend's two variables are undeclared and `.env.example` still documents the retired SMTP stack**
-  `backend/src/services/email.js` is the only mail path in the backend — `services/notifications.js:2`,
-  `services/unansweredDigest.js:36` and `services/weeklyDigest.js:72` all import `sendEmailRaw` from it. It reads
-  `RESEND_API_KEY` (line 7) and `RESEND_FROM` (line 17). Neither name appears anywhere in `backend/.env.example`.
-  What that file documents instead, under `# Email (handoff notifications)` at line 278, is the retired nodemailer
-  stack — `SMTP_HOST/PORT/USER/PASS/FROM` at lines 279-283 — which no code under `backend/src` reads at all, and
-  which commits a real personal address as a default value.
-  The failure is silent by construction: `sendEmailRaw` returns at line 16 when `getResend()` hands back null, with
-  no log line and no throw. An environment configured from `.env.example` — the only instruction this repo gives —
-  therefore sends no handoff alert, no quota warning, no team invite, no password reset and no weekly digest, and
-  nothing anywhere says so. Every caller treats email as fire-and-forget, so no caller notices either.
-  Worth naming why this was never caught: the routine's env-example gate matches `process.env.X` literally, and
-  `RESEND_API_KEY` is destructured (`const { RESEND_API_KEY } = process.env`) while `RESEND_FROM` sits behind a
-  `||` default. `services/notifications.js:208` destructures the three `TWILIO_*` names the same way — those three
-  happen to be declared, so the same blind spot has simply not cost anything yet.
-  Build: add `RESEND_API_KEY=` and `RESEND_FROM=` to `backend/.env.example` under a corrected heading and delete
-  the five dead `SMTP_*` lines. Make the absence loud instead of silent: a tiered `EMAIL_LOG_LEVEL`
-  (`off|light|normal|verbose`) where light logs once per process that mail is disabled, naming the missing variable
-  and the subject that was dropped — `sendEmailRaw` must still resolve rather than throw, because every caller is
-  fire-and-forget. Then add `backend/test/env-example-parity.test.js`: scan every `.js` under `backend/src` for both
-  `process.env.NAME` and `const { A, B } = process.env`, and assert each name is declared in `backend/.env.example`,
-  with an explicit allowlist for the platform-injected ones (`RAILWAY_GIT_COMMIT_SHA`, `GIT_COMMIT_SHA`,
-  `PUPPETEER_EXECUTABLE_PATH`, `NODE_ENV`, `PORT`) so the next undeclared variable fails a test rather than waiting
-  for someone to notice that no mail arrived. That test also flags `DASHBOARD_URL`, which is genuinely undeclared:
-  declare it in `.env.example` here (a one-line doc change) and leave its actual `localhost` fallback to LEO-082.
-  Files: `backend/.env.example`, `backend/src/services/email.js`, new `backend/test/env-example-parity.test.js`.
-  *Verify:* the new test red against unmodified `backend/.env.example` and green after the declarations are added;
-  a unit assertion that `sendEmailRaw` with no `RESEND_API_KEY` warns once at light tier, stays quiet at `off`, and
-  still resolves. `cd backend && yarn verify && yarn test`.
-  Out of scope: removing `nodemailer` from `backend/package.json` (a dependency change needs a lockfile change in
-  the same commit, and the `SMTP_*` names may still be live in Daniel's own `.env`); LEO-082's `localhost` fallback
-  inside the notification bodies; making a Resend *send* error loud, which LEO-054 owns (`email.js:19` already
-  throws and every caller swallows it); the three `TWILIO_*` names, which are already declared; and the
-  orchestrator's own env-example gate, which a routine run may not edit.
 
 - [ ] **(LEO-172) Nothing refuses a second crawl of a domain already crawling, and the first to finish re-blinds `/scrape/active`**
   `services/scrapeRegistry.js` exports `isActive(domain)` (defined line 125, exported line 129) and nothing in
@@ -881,6 +847,40 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-171) Email does nothing on a fresh deploy: Resend's two variables are undeclared and `.env.example` still documents the retired SMTP stack** (routine 2026-12-16, 0344788)
+  `backend/src/services/email.js` is the only mail path in the backend — `services/notifications.js:2`,
+  `services/unansweredDigest.js:36` and `services/weeklyDigest.js:72` all import `sendEmailRaw` from it. It reads
+  `RESEND_API_KEY` (line 7) and `RESEND_FROM` (line 17). Neither name appears anywhere in `backend/.env.example`.
+  What that file documents instead, under `# Email (handoff notifications)` at line 278, is the retired nodemailer
+  stack — `SMTP_HOST/PORT/USER/PASS/FROM` at lines 279-283 — which no code under `backend/src` reads at all, and
+  which commits a real personal address as a default value.
+  The failure is silent by construction: `sendEmailRaw` returns at line 16 when `getResend()` hands back null, with
+  no log line and no throw. An environment configured from `.env.example` — the only instruction this repo gives —
+  therefore sends no handoff alert, no quota warning, no team invite, no password reset and no weekly digest, and
+  nothing anywhere says so. Every caller treats email as fire-and-forget, so no caller notices either.
+  Worth naming why this was never caught: the routine's env-example gate matches `process.env.X` literally, and
+  `RESEND_API_KEY` is destructured (`const { RESEND_API_KEY } = process.env`) while `RESEND_FROM` sits behind a
+  `||` default. `services/notifications.js:208` destructures the three `TWILIO_*` names the same way — those three
+  happen to be declared, so the same blind spot has simply not cost anything yet.
+  Build: add `RESEND_API_KEY=` and `RESEND_FROM=` to `backend/.env.example` under a corrected heading and delete
+  the five dead `SMTP_*` lines. Make the absence loud instead of silent: a tiered `EMAIL_LOG_LEVEL`
+  (`off|light|normal|verbose`) where light logs once per process that mail is disabled, naming the missing variable
+  and the subject that was dropped — `sendEmailRaw` must still resolve rather than throw, because every caller is
+  fire-and-forget. Then add `backend/test/env-example-parity.test.js`: scan every `.js` under `backend/src` for both
+  `process.env.NAME` and `const { A, B } = process.env`, and assert each name is declared in `backend/.env.example`,
+  with an explicit allowlist for the platform-injected ones (`RAILWAY_GIT_COMMIT_SHA`, `GIT_COMMIT_SHA`,
+  `PUPPETEER_EXECUTABLE_PATH`, `NODE_ENV`, `PORT`) so the next undeclared variable fails a test rather than waiting
+  for someone to notice that no mail arrived. That test also flags `DASHBOARD_URL`, which is genuinely undeclared:
+  declare it in `.env.example` here (a one-line doc change) and leave its actual `localhost` fallback to LEO-082.
+  Files: `backend/.env.example`, `backend/src/services/email.js`, new `backend/test/env-example-parity.test.js`.
+  *Verify:* the new test red against unmodified `backend/.env.example` and green after the declarations are added;
+  a unit assertion that `sendEmailRaw` with no `RESEND_API_KEY` warns once at light tier, stays quiet at `off`, and
+  still resolves. `cd backend && yarn verify && yarn test`.
+  Out of scope: removing `nodemailer` from `backend/package.json` (a dependency change needs a lockfile change in
+  the same commit, and the `SMTP_*` names may still be live in Daniel's own `.env`); LEO-082's `localhost` fallback
+  inside the notification bodies; making a Resend *send* error loud, which LEO-054 owns (`email.js:19` already
+  throws and every caller swallows it); the three `TWILIO_*` names, which are already declared; and the
+  orchestrator's own env-example gate, which a routine run may not edit.
 - [x] **(LEO-120) Backlog audit: file new candidates under Proposed** [not-before: 2026-11-03] (routine 2026-12-15, 26a1029)
   A standing upkeep item, last on purpose: it runs only when nothing above it is claimable.
   For this item ONLY, `docs/wishlist.md`, `CLAUDE.md` "Known Issues" and "Alpha Roadmap", `docs/pricing-strategy.md`,

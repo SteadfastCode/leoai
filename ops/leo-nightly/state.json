@@ -76,7 +76,7 @@
     "LEO-171": {
       "order": 5,
       "title": "Email does nothing on a fresh deploy: Resend's two variables are undeclared and `.env.example` still documents the retired SMTP stack",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-171",
