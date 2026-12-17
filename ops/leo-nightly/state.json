@@ -76,10 +76,10 @@
     "LEO-171": {
       "order": 5,
       "title": "Email does nothing on a fresh deploy: Resend's two variables are undeclared and `.env.example` still documents the retired SMTP stack",
-      "status": "pending",
-      "attempts": 0,
+      "status": "claimed",
+      "attempts": 1,
       "cluster": null,
-      "branch": null,
+      "branch": "routine/item/LEO-171",
       "dependsOn": [],
       "needsHuman": false,
       "proposed": false,
@@ -87,8 +87,8 @@
       "distribute": null,
       "coldReview": false,
       "notBefore": null,
-      "claimedAtUtc": null,
-      "runId": null,
+      "claimedAtUtc": "2026-12-17T04:26:58.165Z",
+      "runId": "2026-12-17T04:25:14.515Z",
       "lastFail": null
     },
     "LEO-172": {

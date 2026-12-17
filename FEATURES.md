@@ -141,7 +141,7 @@ This section has no gate of its own, which is the only honest place to put it ba
 It sits above "## Block L — Backlog upkeep" on purpose: returned work should go before the
 standing audit, which is last so it runs only when nothing else is claimable.
 
-- [ ] **(LEO-171) Email does nothing on a fresh deploy: Resend's two variables are undeclared and `.env.example` still documents the retired SMTP stack**
+- [x] **(LEO-171) Email does nothing on a fresh deploy: Resend's two variables are undeclared and `.env.example` still documents the retired SMTP stack**
   `backend/src/services/email.js` is the only mail path in the backend — `services/notifications.js:2`,
   `services/unansweredDigest.js:36` and `services/weeklyDigest.js:72` all import `sendEmailRaw` from it. It reads
   `RESEND_API_KEY` (line 7) and `RESEND_FROM` (line 17). Neither name appears anywhere in `backend/.env.example`.
