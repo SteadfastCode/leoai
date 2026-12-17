@@ -76,7 +76,7 @@
     "LEO-173": {
       "order": 5,
       "title": "A restored snapshot is invisible to the next rescrape, and the restore deletes a page's chunks before it inserts the old ones",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-173",

@@ -143,39 +143,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [x] **(LEO-173) A restored snapshot is invisible to the next rescrape, and the restore deletes a page's chunks before it inserts the old ones**
-  `POST /scrape/snapshots/:id/restore` (`backend/src/routes/scrape.js:78-106`) replaces the chunks for the archived
-  URLs — `Chunk.deleteMany` at line 97, `Chunk.insertMany` at line 98 — and touches nothing else. `ScrapedPage` is
-  imported at line 5 and `tallyChunkCounts` at line 10; neither is used in this handler.
-  Two consequences, both silent. First, `ScrapedPage.contentHash` still holds the hash of the page as read by the
-  crawl that was just rolled back, so the next smart rescrape fetches that page, matches the stored hash and
-  classifies it unchanged — the restored OLD chunks are never re-embedded and stay in Leo's knowledge base for as
-  long as the live page does not change again. A restore meant to undo one bad crawl becomes permanent.
-  `chunkCount` and `chromeStamp` are left describing the rolled-back chunks as well, so the KB page's per-page
-  count and LEO-169's re-chunk trigger both read from stale state. Second, the delete precedes the insert. The
-  crawl path deliberately does the opposite (insert-before-delete with `$nin` on `_id` — "chunks are never absent
-  during scrape"); here a page carries zero chunks for the duration, and if `insertMany` throws, the page's chunks
-  are gone with the archive as the only surviving copy and no second chance to apply it.
-  Restore is superadmin-only (line 81), so the blast radius is Daniel's own hand on his own entity — which is why
-  this is a correctness item and not a security one.
-  Build: after a successful insert, mark the restored URLs' `ScrapedPage` rows stale so the next rescrape re-reads
-  them. `contentHash` is `required: true`, so that has to be a sentinel value the hash function can never produce
-  rather than a removal, with `chunkCount` re-tallied from what was actually inserted and `chromeStamp` cleared.
-  Reorder to insert-before-delete to match the crawl path. Light tier logs one line per restore naming the
-  snapshot, the URL count, and that the pages were marked stale — so a later "why did this page never update" has
-  an answer.
-  Files: `backend/src/routes/scrape.js` (not a restricted path — the restricted routes file is `routes/chat.js`),
-  a small helper in `backend/src/services/scrapePersist.js`, new `backend/test/snapshot-restore.test.js`.
-  *Verify:* `node --test` on the helper with no DB — given the archived chunks and the URLs they cover it produces
-  the per-URL `ScrapedPage` update (sentinel hash, correct `chunkCount`, cleared `chromeStamp`), never yields a
-  `{}` filter, and returns nothing at all for an empty input. Then the ordering, against the existing
-  `backend/test/scrape-persist.test.js` harness: the insert is issued before the delete, no page is observed with
-  zero chunks mid-restore, and a thrown `insertMany` leaves the pre-restore chunks in place.
-  `cd backend && yarn verify && yarn test`.
-  Out of scope: restoring `ScrapedPage` rows the rolled-back crawl created or retired (LEO-138 owns retirement);
-  restoring `Entity.siteChrome`; snapshot retention or pruning; opening restore to non-superadmins; and group
-  chunks, whose `sourceUrls` span several pages so "the restored URLs" is not a clean set — the helper should skip
-  a group chunk rather than mis-mark its members, and solving it properly is a separate item.
 
 - [ ] **(LEO-174) An error with no message never reaches the Logs page: the persisted log write is validated and its failure swallowed**
   `services/logger.js` writes twice: to the console at lines 5-6, which `services/consoleBuf.js` patches, so the
@@ -812,6 +779,39 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-173) A restored snapshot is invisible to the next rescrape, and the restore deletes a page's chunks before it inserts the old ones** (routine 2026-12-17, c353fee)
+  `POST /scrape/snapshots/:id/restore` (`backend/src/routes/scrape.js:78-106`) replaces the chunks for the archived
+  URLs — `Chunk.deleteMany` at line 97, `Chunk.insertMany` at line 98 — and touches nothing else. `ScrapedPage` is
+  imported at line 5 and `tallyChunkCounts` at line 10; neither is used in this handler.
+  Two consequences, both silent. First, `ScrapedPage.contentHash` still holds the hash of the page as read by the
+  crawl that was just rolled back, so the next smart rescrape fetches that page, matches the stored hash and
+  classifies it unchanged — the restored OLD chunks are never re-embedded and stay in Leo's knowledge base for as
+  long as the live page does not change again. A restore meant to undo one bad crawl becomes permanent.
+  `chunkCount` and `chromeStamp` are left describing the rolled-back chunks as well, so the KB page's per-page
+  count and LEO-169's re-chunk trigger both read from stale state. Second, the delete precedes the insert. The
+  crawl path deliberately does the opposite (insert-before-delete with `$nin` on `_id` — "chunks are never absent
+  during scrape"); here a page carries zero chunks for the duration, and if `insertMany` throws, the page's chunks
+  are gone with the archive as the only surviving copy and no second chance to apply it.
+  Restore is superadmin-only (line 81), so the blast radius is Daniel's own hand on his own entity — which is why
+  this is a correctness item and not a security one.
+  Build: after a successful insert, mark the restored URLs' `ScrapedPage` rows stale so the next rescrape re-reads
+  them. `contentHash` is `required: true`, so that has to be a sentinel value the hash function can never produce
+  rather than a removal, with `chunkCount` re-tallied from what was actually inserted and `chromeStamp` cleared.
+  Reorder to insert-before-delete to match the crawl path. Light tier logs one line per restore naming the
+  snapshot, the URL count, and that the pages were marked stale — so a later "why did this page never update" has
+  an answer.
+  Files: `backend/src/routes/scrape.js` (not a restricted path — the restricted routes file is `routes/chat.js`),
+  a small helper in `backend/src/services/scrapePersist.js`, new `backend/test/snapshot-restore.test.js`.
+  *Verify:* `node --test` on the helper with no DB — given the archived chunks and the URLs they cover it produces
+  the per-URL `ScrapedPage` update (sentinel hash, correct `chunkCount`, cleared `chromeStamp`), never yields a
+  `{}` filter, and returns nothing at all for an empty input. Then the ordering, against the existing
+  `backend/test/scrape-persist.test.js` harness: the insert is issued before the delete, no page is observed with
+  zero chunks mid-restore, and a thrown `insertMany` leaves the pre-restore chunks in place.
+  `cd backend && yarn verify && yarn test`.
+  Out of scope: restoring `ScrapedPage` rows the rolled-back crawl created or retired (LEO-138 owns retirement);
+  restoring `Entity.siteChrome`; snapshot retention or pruning; opening restore to non-superadmins; and group
+  chunks, whose `sourceUrls` span several pages so "the restored URLs" is not a clean set — the helper should skip
+  a group chunk rather than mis-mark its members, and solving it properly is a separate item.
 - [x] **(LEO-172) Nothing refuses a second crawl of a domain already crawling, and the first to finish re-blinds `/scrape/active`** (routine 2026-12-17, b7b14f8)
   `services/scrapeRegistry.js` exports `isActive(domain)` (defined line 125, exported line 129) and nothing in
   `backend/src` calls it — `backend/test/scrape-registry.test.js:106` and `:125` are its only callers in the repo.
