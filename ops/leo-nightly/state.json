@@ -76,7 +76,7 @@
     "LEO-172": {
       "order": 5,
       "title": "Nothing refuses a second crawl of a domain already crawling, and the first to finish re-blinds `/scrape/active`",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-172",

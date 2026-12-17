@@ -142,41 +142,6 @@ It sits above "## Block L — Backlog upkeep" on purpose: returned work should g
 standing audit, which is last so it runs only when nothing else is claimable.
 
 
-- [x] **(LEO-172) Nothing refuses a second crawl of a domain already crawling, and the first to finish re-blinds `/scrape/active`**
-  `services/scrapeRegistry.js` exports `isActive(domain)` (defined line 125, exported line 129) and nothing in
-  `backend/src` calls it — `backend/test/scrape-registry.test.js:106` and `:125` are its only callers in the repo.
-  Both crawl entry points call `begin` without ever asking whether one is already running: `routes/scrape.js:142`
-  (`source: 'manual'`) and `services/leoRefresh.js:298` (`source: 'leorefresh'`).
-  The registry's own header states the gap at line 29 — "Refusing to START that second crawl is a separate
-  decision, and is not made here." `begin` folds a duplicate into the existing entry, which is right for
-  `startedAt`, but `end(domain)` is a single delete. So when the first of two overlapping crawls finishes, the
-  entry disappears while the second is still fetching, and `GET /scrape/active` answers `[]` during a live crawl.
-  That is precisely the blindness LEO-078 existed to remove, and it re-lies to both readers that item names: the
-  dashboard, which shows no crawl running, and the routine's own merge gate (`deferIf: GET /scrape/active
-  non-empty`), which would then let a merge trigger a Railway redeploy mid-crawl.
-  Overlap needs nothing exotic. LeoRefresh fires on the hourly tick and an owner pressing Rescrape inside that
-  window is not prevented. Both crawls then write `Chunk` and `ScrapedPage` rows for the same URLs, and the
-  insert-before-delete (`$nin` on `_id`) that keeps chunks continuous for one crawl gives no ordering between two —
-  whichever deletes last removes rows the other has just inserted. Both also pay full Puppeteer and embedding cost
-  for the same pages.
-  Build: refuse the second crawl rather than fold it. Whether that lands in `begin` (returning a refusal the caller
-  must handle) or as an explicit `isActive` guard at the two call sites is for whoever builds it, but the invariant
-  is that `end()` must never clear an entry another in-flight crawl still depends on. The manual path answers `409`
-  carrying the holder's `source` and `startedAt`, so the dashboard can say "a nightly refresh is already running on
-  this site" instead of appearing to do nothing. LeoRefresh skips the entity for that tick and leaves
-  `leoRefreshLastRun` unstamped so its catch-up arm retries (see LEO-126 for why that stamp matters). Light tier
-  logs the refusal naming both the refused source and the source holding the entry.
-  Files: `backend/src/services/scrapeRegistry.js`, `backend/src/routes/scrape.js` (the guard sits at line 142, well
-  clear of the per-URL chunk-write block), `backend/src/services/leoRefresh.js`,
-  `backend/test/scrape-registry.test.js`.
-  *Verify:* `node --test` on the registry with no DB — a second `begin` on a live domain is refused and the
-  holder's `startedAt` and `source` are unchanged; an `end` from the refused caller does not clear the holder's
-  entry; an `end` from the holder does; `isActive` stays true across the refusal. Then the route harness already in
-  `scrape-registry.test.js`: `POST /scrape` for a domain registered by `leorefresh` answers 409 and starts no
-  crawl, while the same POST for an unregistered domain is unaffected. `cd backend && yarn verify && yarn test`.
-  Out of scope: a Mongo-backed registry, and the restart-forgets-a-crawl case the header rules out at lines 20-21
-  (a crawl dies with its container, so forgetting it is consistent); queueing a refused crawl to run afterwards;
-  any cross-domain concurrency cap; and anything inside the per-URL chunk write itself.
 
 - [ ] **(LEO-173) A restored snapshot is invisible to the next rescrape, and the restore deletes a page's chunks before it inserts the old ones**
   `POST /scrape/snapshots/:id/restore` (`backend/src/routes/scrape.js:78-106`) replaces the chunks for the archived
@@ -847,6 +812,41 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-172) Nothing refuses a second crawl of a domain already crawling, and the first to finish re-blinds `/scrape/active`** (routine 2026-12-17, b7b14f8)
+  `services/scrapeRegistry.js` exports `isActive(domain)` (defined line 125, exported line 129) and nothing in
+  `backend/src` calls it — `backend/test/scrape-registry.test.js:106` and `:125` are its only callers in the repo.
+  Both crawl entry points call `begin` without ever asking whether one is already running: `routes/scrape.js:142`
+  (`source: 'manual'`) and `services/leoRefresh.js:298` (`source: 'leorefresh'`).
+  The registry's own header states the gap at line 29 — "Refusing to START that second crawl is a separate
+  decision, and is not made here." `begin` folds a duplicate into the existing entry, which is right for
+  `startedAt`, but `end(domain)` is a single delete. So when the first of two overlapping crawls finishes, the
+  entry disappears while the second is still fetching, and `GET /scrape/active` answers `[]` during a live crawl.
+  That is precisely the blindness LEO-078 existed to remove, and it re-lies to both readers that item names: the
+  dashboard, which shows no crawl running, and the routine's own merge gate (`deferIf: GET /scrape/active
+  non-empty`), which would then let a merge trigger a Railway redeploy mid-crawl.
+  Overlap needs nothing exotic. LeoRefresh fires on the hourly tick and an owner pressing Rescrape inside that
+  window is not prevented. Both crawls then write `Chunk` and `ScrapedPage` rows for the same URLs, and the
+  insert-before-delete (`$nin` on `_id`) that keeps chunks continuous for one crawl gives no ordering between two —
+  whichever deletes last removes rows the other has just inserted. Both also pay full Puppeteer and embedding cost
+  for the same pages.
+  Build: refuse the second crawl rather than fold it. Whether that lands in `begin` (returning a refusal the caller
+  must handle) or as an explicit `isActive` guard at the two call sites is for whoever builds it, but the invariant
+  is that `end()` must never clear an entry another in-flight crawl still depends on. The manual path answers `409`
+  carrying the holder's `source` and `startedAt`, so the dashboard can say "a nightly refresh is already running on
+  this site" instead of appearing to do nothing. LeoRefresh skips the entity for that tick and leaves
+  `leoRefreshLastRun` unstamped so its catch-up arm retries (see LEO-126 for why that stamp matters). Light tier
+  logs the refusal naming both the refused source and the source holding the entry.
+  Files: `backend/src/services/scrapeRegistry.js`, `backend/src/routes/scrape.js` (the guard sits at line 142, well
+  clear of the per-URL chunk-write block), `backend/src/services/leoRefresh.js`,
+  `backend/test/scrape-registry.test.js`.
+  *Verify:* `node --test` on the registry with no DB — a second `begin` on a live domain is refused and the
+  holder's `startedAt` and `source` are unchanged; an `end` from the refused caller does not clear the holder's
+  entry; an `end` from the holder does; `isActive` stays true across the refusal. Then the route harness already in
+  `scrape-registry.test.js`: `POST /scrape` for a domain registered by `leorefresh` answers 409 and starts no
+  crawl, while the same POST for an unregistered domain is unaffected. `cd backend && yarn verify && yarn test`.
+  Out of scope: a Mongo-backed registry, and the restart-forgets-a-crawl case the header rules out at lines 20-21
+  (a crawl dies with its container, so forgetting it is consistent); queueing a refused crawl to run afterwards;
+  any cross-domain concurrency cap; and anything inside the per-URL chunk write itself.
 - [x] **(LEO-171) Email does nothing on a fresh deploy: Resend's two variables are undeclared and `.env.example` still documents the retired SMTP stack** (routine 2026-12-16, 0344788)
   `backend/src/services/email.js` is the only mail path in the backend — `services/notifications.js:2`,
   `services/unansweredDigest.js:36` and `services/weeklyDigest.js:72` all import `sendEmailRaw` from it. It reads
