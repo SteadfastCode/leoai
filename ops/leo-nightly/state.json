@@ -76,7 +76,7 @@
     "LEO-174": {
       "order": 5,
       "title": "An error with no message never reaches the Logs page: the persisted log write is validated and its failure swallowed",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-174",

@@ -144,35 +144,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [x] **(LEO-174) An error with no message never reaches the Logs page: the persisted log write is validated and its failure swallowed**
-  `services/logger.js` writes twice: to the console at lines 5-6, which `services/consoleBuf.js` patches, so the
-  entry reaches the live `/logs` stream; and to Mongo at line 9, `Log.create({...}).catch(() => {})`.
-  `models/Log.js` declares `level`, `source` and `message` all `required: true`. An absent or empty `message`
-  therefore fails validation and the empty `.catch` discards the rejection — the line appears in the live stream
-  and is permanently missing from the history that the same page loads on mount.
-  `message` is routinely whatever an error happened to carry: `routes/chat.js:280` and `:300` pass `err.message`.
-  `new Error()` has `message: ''`, which is falsy and so fails `required`, and a thrown non-Error — a string, a
-  plain object, an `AggregateError` member — has no `message` at all. `meta` is `Mixed` and receives
-  `{ stack: err.stack }` with no size or cycle guard, which is a second way the same write fails. These are
-  exactly the malformed failures most worth keeping. The visible symptom is the two readers disagreeing: the
-  superadmin Logs page streams the entry live, then loses it on refresh, with nothing indicating a drop.
-  Build: normalise before the write rather than loosening the schema. Extract a pure
-  `buildLogDoc(level, source, message, meta, domain)` in `logger.js` that coerces a missing or blank message to a
-  last-resort `'(no message)'`, caps the serialised `meta` and replaces an unserialisable one with a note naming
-  the offending field, and returns the document `Log.create` is handed. Keep the `.catch` but give it a body: at
-  light tier one `console.warn` naming the source and the reason the persisted write was refused, so the drop is
-  visible in the one channel that is demonstrably still working. Warning from inside the logger's own catch
-  recurses through `consoleBuf` but not through `Log.create`, so it terminates — assert that.
-  Files: `backend/src/services/logger.js`, new `backend/test/logger-doc.test.js`.
-  *Verify:* `node --test` on `buildLogDoc` with no DB — an absent, empty, non-string and very long `message`; a
-  `meta` holding a cycle and one far over the cap; `level`, `source` and `domain` passed through untouched — each
-  asserted to produce a document that satisfies the model's `required` fields via `new Log(doc).validateSync()`,
-  which needs no connection. Plus: the catch path warns once and does not throw or recurse.
-  `cd backend && yarn verify && yarn test`.
-  Out of scope: editing `models/Log.js` — dropping `required: true` would pass the no-schema-tightening gate but is
-  the wrong fix, since it accepts the malformed rows this item exists to normalise; the 30-day TTL; `consoleBuf`'s
-  500-entry buffer; changing what `routes/chat.js` passes (normalising in the logger covers every caller at once
-  and keeps the restricted file untouched); and surfacing upstream provider errors, which LEO-054 owns.
 
 ## Proposed
 
@@ -779,6 +750,35 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-174) An error with no message never reaches the Logs page: the persisted log write is validated and its failure swallowed** (routine 2026-12-17, 459a218)
+  `services/logger.js` writes twice: to the console at lines 5-6, which `services/consoleBuf.js` patches, so the
+  entry reaches the live `/logs` stream; and to Mongo at line 9, `Log.create({...}).catch(() => {})`.
+  `models/Log.js` declares `level`, `source` and `message` all `required: true`. An absent or empty `message`
+  therefore fails validation and the empty `.catch` discards the rejection — the line appears in the live stream
+  and is permanently missing from the history that the same page loads on mount.
+  `message` is routinely whatever an error happened to carry: `routes/chat.js:280` and `:300` pass `err.message`.
+  `new Error()` has `message: ''`, which is falsy and so fails `required`, and a thrown non-Error — a string, a
+  plain object, an `AggregateError` member — has no `message` at all. `meta` is `Mixed` and receives
+  `{ stack: err.stack }` with no size or cycle guard, which is a second way the same write fails. These are
+  exactly the malformed failures most worth keeping. The visible symptom is the two readers disagreeing: the
+  superadmin Logs page streams the entry live, then loses it on refresh, with nothing indicating a drop.
+  Build: normalise before the write rather than loosening the schema. Extract a pure
+  `buildLogDoc(level, source, message, meta, domain)` in `logger.js` that coerces a missing or blank message to a
+  last-resort `'(no message)'`, caps the serialised `meta` and replaces an unserialisable one with a note naming
+  the offending field, and returns the document `Log.create` is handed. Keep the `.catch` but give it a body: at
+  light tier one `console.warn` naming the source and the reason the persisted write was refused, so the drop is
+  visible in the one channel that is demonstrably still working. Warning from inside the logger's own catch
+  recurses through `consoleBuf` but not through `Log.create`, so it terminates — assert that.
+  Files: `backend/src/services/logger.js`, new `backend/test/logger-doc.test.js`.
+  *Verify:* `node --test` on `buildLogDoc` with no DB — an absent, empty, non-string and very long `message`; a
+  `meta` holding a cycle and one far over the cap; `level`, `source` and `domain` passed through untouched — each
+  asserted to produce a document that satisfies the model's `required` fields via `new Log(doc).validateSync()`,
+  which needs no connection. Plus: the catch path warns once and does not throw or recurse.
+  `cd backend && yarn verify && yarn test`.
+  Out of scope: editing `models/Log.js` — dropping `required: true` would pass the no-schema-tightening gate but is
+  the wrong fix, since it accepts the malformed rows this item exists to normalise; the 30-day TTL; `consoleBuf`'s
+  500-entry buffer; changing what `routes/chat.js` passes (normalising in the logger covers every caller at once
+  and keeps the restricted file untouched); and surfacing upstream provider errors, which LEO-054 owns.
 - [x] **(LEO-173) A restored snapshot is invisible to the next rescrape, and the restore deletes a page's chunks before it inserts the old ones** (routine 2026-12-17, c353fee)
   `POST /scrape/snapshots/:id/restore` (`backend/src/routes/scrape.js:78-106`) replaces the chunks for the archived
   URLs — `Chunk.deleteMany` at line 97, `Chunk.insertMany` at line 98 — and touches nothing else. `ScrapedPage` is
