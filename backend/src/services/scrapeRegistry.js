@@ -21,19 +21,45 @@
 // scope here. A restart therefore forgets an in-flight crawl — the same
 // blindness the old Map had, unchanged by this item.
 //
-// `begin` on a domain already registered KEEPS the existing entry rather than
-// replacing it. `startedAt` must stay the moment the crawl that is actually
-// running started, and `end(domain)` is a single delete: if a second begin
-// overwrote, whichever crawl finished first would clear the entry while the
-// other was still mid-flight — the exact blindness this file exists to remove.
-// Refusing to START that second crawl is a separate decision, and is not made
-// here.
+// `begin` on a domain already registered REFUSES (LEO-172). It used to fold the
+// duplicate into the existing entry and hand it back, which kept `startedAt`
+// honest but let both crawls run: `end(domain)` is a single delete, so whichever
+// finished first cleared the entry while the other was still fetching, and
+// `/scrape/active` answered `[]` mid-crawl — the exact blindness this file
+// exists to remove. Overlap needed nothing exotic: LeoRefresh fires on the hourly
+// tick and nothing stopped an owner pressing Rescrape inside that window. Both
+// crawls then wrote Chunk and ScrapedPage rows for the same URLs, and the
+// per-URL insert-before-delete that keeps chunks continuous for ONE crawl gives
+// no ordering between two — whichever deleted last removed rows the other had
+// just inserted — while both paid full Puppeteer and embedding cost for the same
+// pages.
+//
+// So `begin` returns a claim, `{ ok, reason, holder, release }`, and the caller
+// must look at it:
+//   * ok: true  — the claim is yours, `holder` is your entry, `release()` clears it
+//   * ok: false — `holder` is the crawl already registered (its `source` and
+//                 `startedAt` are what the 409 reports), and `release()` is a
+//                 no-op that returns false
+// A refused caller therefore cannot clear the holder's entry even if it runs a
+// `finally` that releases — the invariant being that `end()` never clears an
+// entry another in-flight crawl still depends on. `release()` carries the entry
+// it claimed, not just the domain, so a double release after the holder has
+// finished and a LATER crawl has registered clears nothing either.
+//
+// Who refuses, and what they do about it, is the caller's business: routes/
+// scrape.js answers 409 with the holder's source and startedAt so the dashboard
+// can say which crawl is in the way, and leoRefresh.js skips the entity for that
+// tick WITHOUT stamping leoRefreshLastAttempt or leoRefreshLastRun, so its
+// catch-up arm picks the entity up again rather than treating the skip as a run
+// (see LEO-126 for why that stamp decides).
 //
 // Debug tiers — SCRAPE_REGISTRY_LOG_LEVEL = off | light | normal | verbose:
 //   off             nothing
 //   light (default) one line per begin and per end, naming the domain AND the
-//                   source that made the change, plus a folded duplicate begin
-//                   and an end for a domain that was never registered
+//                   source that made the change, plus a REFUSED begin (naming
+//                   both the refused source and the source holding the entry),
+//                   an end for a domain that was never registered, and an end
+//                   whose claim is not the entry registered now
 //   normal          adds how many crawls are registered after the change
 //   verbose         adds the entry's url, mode and startedAt
 // This runs away from a human, so the light tier always says WHO changed the
@@ -61,23 +87,34 @@ function formatDuration(ms) {
 // domain → { url, name, startedAt, mode, source }
 const active = new Map();
 
+// A refused claim: nothing was registered, `holder` is whoever holds the domain
+// (null when the domain itself was missing), and releasing it clears nothing.
+function refusal(reason, holder) {
+  return { ok: false, reason, holder, release: () => false };
+}
+
 /**
- * Register a crawl as in flight.
+ * Claim a domain for a crawl about to start.
  *
- * Returns the entry now held for this domain — which is the EXISTING one when
- * the domain was already registered (see header). `startedAt` is stamped here
- * so every reader of the registry sees one clock. An absent `source` means
- * 'manual', the only writer before this item; anything else is recorded as
- * given rather than relabelled.
+ * Returns `{ ok, reason, holder, release }` — see the header. `ok: false` means
+ * this crawl MUST NOT start: another one is already registered for the domain,
+ * and `holder` describes it. `startedAt` is stamped here so every reader of the
+ * registry sees one clock. An absent `source` means 'manual', the only writer
+ * before the registry existed; anything else is recorded as given rather than
+ * relabelled.
  */
 function begin(domain, info = {}) {
-  if (!domain) return null;
-
   const source = info.source || 'manual';
+  if (!domain) {
+    debug('light', `begin from ${source} refused — no domain was given`);
+    return refusal('no-domain', null);
+  }
+
   const existing = active.get(domain);
   if (existing) {
-    debug('light', `${domain}: begin from ${source} folded into the crawl already registered by ${existing.source} at ${existing.startedAt.toISOString()}`);
-    return existing;
+    debug('light', `${domain}: begin from ${source} REFUSED — a crawl registered by ${existing.source} (mode ${existing.mode || 'unknown'}) has been running since ${existing.startedAt.toISOString()}`);
+    debug('normal', `${active.size} crawl(s) registered; this domain keeps the one it had`);
+    return refusal('already-running', existing);
   }
 
   const entry = {
@@ -92,18 +129,28 @@ function begin(domain, info = {}) {
   debug('light', `${domain}: crawl registered by ${source} (mode ${entry.mode || 'unknown'})`);
   debug('normal', `${active.size} crawl(s) registered`);
   debug('verbose', `${domain}: url=${entry.url} startedAt=${entry.startedAt.toISOString()}`);
-  return entry;
+  return { ok: true, reason: 'registered', holder: entry, release: () => end(domain, entry) };
 }
 
 /**
  * Clear a domain's entry. A domain that is not registered is a no-op — callers
  * invoke this from a `finally`, and a throw before `begin` must not become a
  * second failure. Returns whether an entry was actually removed.
+ *
+ * `claim` is the entry the caller believes it registered (LEO-172). When given,
+ * the delete only happens if that is still the entry registered now: a stale
+ * release — the holder finishing, a later crawl registering, then something
+ * releasing the holder's claim a second time — clears nothing. Omitting it keeps
+ * the unconditional clear, which is what an administrative reset wants.
  */
-function end(domain) {
+function end(domain, claim) {
   const entry = domain ? active.get(domain) : null;
   if (!entry) {
     debug('light', `${domain || '(no domain)'}: end ignored — no crawl was registered`);
+    return false;
+  }
+  if (claim && entry !== claim) {
+    debug('light', `${domain}: end ignored — the claim being released is not the crawl registered now (registered by ${entry.source} at ${entry.startedAt.toISOString()})`);
     return false;
   }
 
