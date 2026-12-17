@@ -144,7 +144,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [ ] **(LEO-174) An error with no message never reaches the Logs page: the persisted log write is validated and its failure swallowed**
+- [x] **(LEO-174) An error with no message never reaches the Logs page: the persisted log write is validated and its failure swallowed**
   `services/logger.js` writes twice: to the console at lines 5-6, which `services/consoleBuf.js` patches, so the
   entry reaches the live `/logs` stream; and to Mongo at line 9, `Log.create({...}).catch(() => {})`.
   `models/Log.js` declares `level`, `source` and `message` all `required: true`. An absent or empty `message`
