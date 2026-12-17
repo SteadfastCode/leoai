@@ -396,6 +396,117 @@ async function clearChunksForUrl(domain, pageUrl) {
   return deleted;
 }
 
+// --- snapshot restore (LEO-173) ---------------------------------------------
+//
+// Restoring a snapshot rolls a page's chunks back to an earlier crawl, which
+// makes the page row describing those chunks wrong the moment the insert lands.
+// `contentHash` still holds the hash of the text the rolled-back crawl READ, so
+// the next smart rescrape fetches the page, matches that hash and classifies it
+// unchanged: the restored OLD chunks are never re-embedded and stay in Leo's
+// knowledge base for as long as the live page itself does not change again. A
+// restore meant to undo one bad crawl silently became permanent. `chunkCount`
+// and `chromeStamp` described the rolled-back chunks too, so the KB page's
+// per-page count and LEO-169's re-chunk trigger both read from stale state.
+//
+// Marking the page stale has to be a SENTINEL rather than a removal, because
+// `contentHash` is `required: true` on the model. Any value hashContent() can
+// never produce makes `storedHash !== hash` true on the next pass, and it is a
+// sha256 hex digest — so a value carrying a ':' is outside its range for good.
+// Naming the snapshot in it means a later "why did this page re-embed?" can be
+// answered from the row itself.
+const RESTORED_HASH_PREFIX = 'restored:';
+
+function restoredHash(snapshotId) {
+  return `${RESTORED_HASH_PREFIX}${snapshotId}`;
+}
+
+// Restore logging shares LAST_SCRAPE_LOG_LEVEL with the rest of this module (no
+// new env var), but carries its own tag: a restore is a hand-driven event, and
+// "why did this page never update" is read in the log weeks later.
+function debugRestore(tier, message) {
+  if (logTier() >= TIERS[tier]) console.log(`[Restore] ${message}`);
+}
+
+// A group chunk carries the GROUP url on `chunk.url` and its member pages in
+// `sourceUrls` (multi-URL chunking for thin pages), so "the restored URLs" is
+// not a clean set for it: the group url can be a real page's own url (LEO-163),
+// and the members are pages this restore did not individually roll back. It is
+// skipped here rather than mis-marking either — counted, so the log says so.
+function isGroupChunk(chunk) {
+  return (chunk.sourceUrls || []).some((u) => u && u !== chunk.url);
+}
+
+// Pure: the per-URL ScrapedPage writes a restore of `chunks` implies.
+//
+// Returns bulkWrite ops — [] when there is nothing to write, and never an op
+// with an empty filter, which would rewrite every page row in the collection.
+// No upsert: a row the rolled-back crawl created, or that page retirement has
+// since removed, is LEO-138's to put back, not a restore's.
+function planRestorePageUpdates({ domain, snapshotId, chunks = [] }) {
+  if (!domain || !snapshotId) return [];
+  const counts = new Map();
+  for (const chunk of chunks || []) {
+    if (!chunk || !chunk.url || isGroupChunk(chunk)) continue;
+    counts.set(chunk.url, (counts.get(chunk.url) || 0) + 1);
+  }
+  return [...counts].map(([url, chunkCount]) => ({
+    updateOne: {
+      filter: { domain, url },
+      update: { $set: { contentHash: restoredHash(snapshotId), chunkCount, chromeStamp: '' } },
+    },
+  }));
+}
+
+// Apply a snapshot's archived chunks over the live ones, then mark the pages
+// they cover stale so the next rescrape re-reads them.
+//
+// Insert FIRST, then delete what the insert replaces excluding the ids just
+// written — the order the crawl path takes (replaceChunksForUrl), for the
+// reason it takes it. A delete-then-insert leaves the page carrying zero chunks
+// for the duration, and an insertMany that throws in between leaves it carrying
+// none at all, with the archive as the only surviving copy and no second chance
+// to apply it.
+async function restoreArchivedChunks({ domain, snapshotId, archived = [] }) {
+  const urls = [...new Set((archived || []).map((c) => c && c.url).filter(Boolean))];
+  if (!archived || archived.length === 0) {
+    return { restored: 0, deleted: 0, urls, pagesMarked: 0, groupChunksSkipped: 0 };
+  }
+
+  const inserted = await Chunk.insertMany(
+    archived.map(({ _id, snapshotId: _snap, __v, createdAt, updatedAt, ...c }) => ({ ...c, domain }))
+  );
+  const insertedIds = inserted.map((d) => d._id);
+  const del = await Chunk.deleteMany({
+    domain,
+    url: { $in: urls },
+    source: { $nin: PRESERVED_SOURCES },
+    _id: { $nin: insertedIds },
+  });
+
+  const ops = planRestorePageUpdates({ domain, snapshotId, chunks: archived });
+  if (ops.length > 0) await ScrapedPage.bulkWrite(ops);
+
+  const groupChunksSkipped = archived.filter((c) => c && isGroupChunk(c)).length;
+  debugRestore(
+    'light',
+    `${domain}: restored ${inserted.length} chunk(s) from snapshot ${snapshotId} across ${urls.length} url(s); ` +
+    `marked ${ops.length} page row(s) stale (contentHash ${restoredHash(snapshotId)}, chunkCount re-tallied, chromeStamp cleared) ` +
+    `so the next rescrape re-reads them — source: this restore replaced their chunks, so the stored hash described the crawl that was rolled back`
+  );
+  if (groupChunksSkipped > 0) {
+    debugRestore(
+      'light',
+      `${domain}: left ${groupChunksSkipped} restored group chunk(s) unmarked — source: their sourceUrls span several pages, so no single page row describes them`
+    );
+  }
+  debugRestore('normal', `${domain}: deleted ${del?.deletedCount || 0} superseded chunk(s) AFTER the insert — source: insert-before-delete, ids just written excluded`);
+  for (const op of ops) {
+    debugRestore('verbose', `${domain}: ${op.updateOne.filter.url} — chunkCount ${op.updateOne.update.$set.chunkCount}, marked stale`);
+  }
+
+  return { restored: inserted.length, deleted: del?.deletedCount || 0, urls, pagesMarked: ops.length, groupChunksSkipped };
+}
+
 // Report which synthetic group keys the sweep-verdict pass stepped over, and
 // whether stepping over them actually protected anything (LEO-159).
 //
@@ -754,6 +865,10 @@ module.exports = {
   replaceChunksForUrl,
   replaceGroupChunksForUrl,
   clearChunksForUrl,
+  planRestorePageUpdates,
+  restoreArchivedChunks,
+  restoredHash,
+  RESTORED_HASH_PREFIX,
   tallyChunkCounts,
   shapeFailedUrls,
   recordFailedUrls,
