@@ -7,7 +7,7 @@ const ScrapeSnapshot = require('../models/ScrapeSnapshot');
 const ArchivedChunk = require('../models/ArchivedChunk');
 const { scrapeSite, rescrapeSite } = require('../services/scraper');
 const { chromeUpdate, chromeStamp } = require('../services/boilerplate'); // LEO-141/169
-const { createSnapshot, persistRescrapeResult, tallyChunkCounts, recordFailedUrls, recordRobotsDisallowed, recordLastScrape } = require('../services/scrapePersist');
+const { createSnapshot, persistRescrapeResult, restoreArchivedChunks, tallyChunkCounts, recordFailedUrls, recordRobotsDisallowed, recordLastScrape } = require('../services/scrapePersist');
 const { sweepChunks, mergeSweep, logSweep } = require('../services/scanSweep');
 const scrapeRegistry = require('../services/scrapeRegistry');
 const { requireAuth, isSuperAdmin } = require('../middleware/auth');
@@ -93,18 +93,29 @@ router.post('/snapshots/:id/restore', requireAuth(), async (req, res) => {
   if (archived.length === 0) return res.status(404).json({ error: 'No archived chunks found' });
 
   const domain = snapshot.domain;
-  const urlsToRestore = [...new Set(archived.map(c => c.url))];
 
-  // Replace current chunks for the affected URLs
-  await Chunk.deleteMany({ domain, url: { $in: urlsToRestore }, source: { $nin: PRESERVED_SOURCES } });
-  await Chunk.insertMany(archived.map(({ _id, snapshotId, __v, createdAt, updatedAt, ...c }) => c));
+  // Replace the current chunks for the affected URLs, then mark those pages
+  // stale. Both live in services/scrapePersist.js (LEO-173): the write order is
+  // insert-before-delete, as on the crawl path, and a restore that left the
+  // page rows describing the rolled-back crawl made itself permanent — the next
+  // smart rescrape matched the stored hash and never re-embedded the page.
+  const outcome = await restoreArchivedChunks({ domain, snapshotId: snapshot._id, archived });
 
   recordAudit(req, 'snapshot.restore', {
     domain,
-    details: { snapshotId: req.params.id, restoredChunks: archived.length, url: url || null },
+    details: {
+      snapshotId: req.params.id,
+      restoredChunks: archived.length,
+      url: url || null,
+      pagesMarkedStale: outcome.pagesMarked,
+    },
   });
 
-  res.json({ restored: archived.length, urls: urlsToRestore.length });
+  res.json({
+    restored: outcome.restored,
+    urls: outcome.urls.length,
+    pagesMarkedStale: outcome.pagesMarked,
+  });
 });
 
 router.post('/', requireAuth(), async (req, res) => {
