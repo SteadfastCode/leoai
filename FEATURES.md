@@ -142,7 +142,7 @@ It sits above "## Block L — Backlog upkeep" on purpose: returned work should g
 standing audit, which is last so it runs only when nothing else is claimable.
 
 
-- [ ] **(LEO-172) Nothing refuses a second crawl of a domain already crawling, and the first to finish re-blinds `/scrape/active`**
+- [x] **(LEO-172) Nothing refuses a second crawl of a domain already crawling, and the first to finish re-blinds `/scrape/active`**
   `services/scrapeRegistry.js` exports `isActive(domain)` (defined line 125, exported line 129) and nothing in
   `backend/src` calls it — `backend/test/scrape-registry.test.js:106` and `:125` are its only callers in the repo.
   Both crawl entry points call `begin` without ever asking whether one is already running: `routes/scrape.js:142`
