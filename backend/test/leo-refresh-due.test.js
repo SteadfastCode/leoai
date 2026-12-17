@@ -12,6 +12,12 @@
 //      put exactly ONE crawl in flight. The sequential loop inside a tick does
 //      nothing about the next hour's fire landing on top of a running one, and
 //      two concurrent Puppeteer crawls is what it exists to prevent.
+//   3. The OTHER overlap, which the flag cannot see (LEO-172): a manual crawl
+//      started from the dashboard while this tick is deciding. The flag only
+//      knows about ticks, so the entity is skipped on the strength of the
+//      active-scrape registry refusing the claim — and skipped without stamping
+//      either schedule field, so the catch-up arm picks it up again rather than
+//      recording a refresh that never ran.
 //
 // The models, the scraper and the persistence path are stubbed via require.cache
 // before the service loads, so nothing here touches Mongo, Puppeteer, Voyage or
@@ -89,6 +95,10 @@ stubModule(require.resolve(path.join(srcDir, 'services', 'scrapePersist.js')), {
     robotsDisallowed: [],
   }),
 });
+
+// NOT stubbed: leoRefresh claims domains on the real registry, and the LEO-172
+// tests below need to hold one the way a dashboard-triggered crawl does.
+const registry = require('../src/services/scrapeRegistry');
 
 const {
   isDueNow,
@@ -609,4 +619,68 @@ test('a crawl that throws stamps the attempt and not the success (LEO-126)', asy
   for (let h = 1; h <= 19; h++) {
     assert.equal(isDueNow(afterFailure, OFF_SLOT + h * HOUR), false, `h+${h} must be held`);
   }
+});
+
+// --- the overlap the re-entrancy flag cannot see (LEO-172) -------------------
+
+test('an entity a manual crawl already holds is skipped, with neither stamp written', async () => {
+  rescrapeCalls = 0;
+  holdCrawl = false;
+  entityUpdates = [];
+  enabledEntities = [entity({ domain: 'held.example.com' })];
+
+  // What an owner pressing Rescrape in the dashboard leaves behind for as long
+  // as that crawl runs. The tick's own flag says nothing about it.
+  const manual = registry.begin('held.example.com', {
+    url: 'https://held.example.com', name: 'Held', mode: 'force', source: 'manual',
+  });
+  assert.equal(manual.ok, true);
+
+  const lines = [];
+  const realLog = console.log;
+  console.log = (...args) => { lines.push(args.join(' ')); };
+  let result;
+  try {
+    result = await runHourlyTick(fakeIo(), AT_SLOT);
+  } finally {
+    console.log = realLog;
+  }
+
+  // The entity WAS due — this is a skip at the claim, not a scheduling decision.
+  assert.equal(result.due, 1);
+  assert.equal(rescrapeCalls, 0, 'no second crawl over the same URLs');
+  // Neither stamp: a skip is not an attempt. Stamping would hold the entity for
+  // the whole gap guard over a refresh that never happened (LEO-126).
+  assert.deepEqual(attemptedDomains(), [], 'leoRefreshLastAttempt must not be stamped');
+  assert.deepEqual(stampedDomains(), [], 'leoRefreshLastRun must not be stamped');
+  // And the manual crawl is still registered — the refused tick released nothing.
+  assert.equal(registry.isActive('held.example.com'), true);
+  assert.equal(registry.list()[0].source, 'manual');
+  // The light tier has to name who is holding it, or a 3am skip looks arbitrary.
+  assert.ok(
+    lines.some((l) => l.includes('held.example.com') && l.includes('manual')),
+    `expected a skip line naming the manual crawl, got:\n${lines.join('\n')}`
+  );
+
+  manual.release();
+});
+
+test('once the manual crawl releases, the next tick refreshes the entity normally', async () => {
+  rescrapeCalls = 0;
+  holdCrawl = false;
+  entityUpdates = [];
+  // Still unstamped from the skipped tick, so the hour match claims it again.
+  enabledEntities = [entity({ domain: 'freed.example.com' })];
+
+  const manual = registry.begin('freed.example.com', { mode: 'full', source: 'manual' });
+  const skipped = await runHourlyTick(fakeIo(), AT_SLOT);
+  assert.equal(skipped.due, 1);
+  assert.equal(rescrapeCalls, 0);
+
+  manual.release();
+  const after = await runHourlyTick(fakeIo(), AT_SLOT);
+  assert.equal(after.due, 1, 'nothing was stamped, so it is still due');
+  assert.equal(rescrapeCalls, 1, 'and this time it crawls');
+  assert.deepEqual(stampedDomains(), ['freed.example.com']);
+  assert.equal(registry.isActive('freed.example.com'), false, 'released on the way out');
 });

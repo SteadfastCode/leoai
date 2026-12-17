@@ -47,7 +47,9 @@
 // Debug tiers — LEO_REFRESH_LOG_LEVEL = off | light | normal | verbose:
 //   light (default) one line per entity decision, naming the REASON it was
 //                   taken or held — hour match, catch-up after N hours, gap
-//                   guard, disabled — and every re-entrancy skip
+//                   guard, disabled — and every skip: the tick-level re-entrancy
+//                   flag, and a refresh refused because another crawl already
+//                   holds the domain (LEO-172), which names the source holding it
 //   normal          adds the tick-level counts (enabled vs due)
 //   verbose         adds the raw schedule + last-run stamp each decision read
 // This runs away from a human, so the light tier always says the SOURCE of a
@@ -288,14 +290,31 @@ function buildRefreshSummary(result = {}, persisted = {}) {
 async function runRefreshForEntity(entity, io) {
   const domain = entity.domain;
   const url = `https://${domain}`;
-  console.log(`[LeoRefresh] Starting rescrape for ${domain}`);
 
   // Make this crawl visible on GET /scrape/active for as long as it runs
   // (LEO-078). Before this, the endpoint only ever saw a manual scrape, so the
   // dashboard showed no crawl in flight and the routine's merge gate let a
-  // deploy restart the container mid-rescrape. Cleared in `finally`, so a
+  // deploy restart the container mid-rescrape. Released in `finally`, so a
   // thrown rescrape can never wedge the gate shut.
-  scrapeRegistry.begin(domain, { url, name: entity.name, mode: 'rescrape', source: 'leorefresh' });
+  //
+  // The claim can be REFUSED (LEO-172): the hourly tick is not the only way a
+  // crawl starts, and an owner pressing Rescrape in the dashboard can already
+  // be mid-flight on this domain. Two crawls over the same URLs delete each
+  // other's freshly inserted chunks and pay twice for the same Puppeteer renders.
+  const claim = scrapeRegistry.begin(domain, { url, name: entity.name, mode: 'rescrape', source: 'leorefresh' });
+  if (!claim.ok) {
+    const holder = claim.holder;
+    // Nothing is stamped here — not leoRefreshLastAttempt, not leoRefreshLastRun.
+    // A skip is not an attempt: stamping either would hold the entity for the
+    // full gap guard and the catch-up arm would read a refresh that never
+    // happened as one that did (LEO-126). Unstamped, this entity comes up due
+    // again on the next tick, by which time the crawl in the way has finished.
+    console.log(`[LeoRefresh] Skipping ${domain} — a ${holder.source} crawl has been running on it since ${holder.startedAt.toISOString()}`);
+    debug('light', `${domain}: refresh refused — source: a ${holder.mode || 'unknown'}-mode crawl registered by ${holder.source}, still in flight; neither stamp written, so this entity is due again next tick`);
+    return;
+  }
+
+  console.log(`[LeoRefresh] Starting rescrape for ${domain}`);
 
   try {
     // Stamped BEFORE the crawl, not after it (LEO-126). The due calculation
@@ -343,7 +362,7 @@ async function runRefreshForEntity(entity, io) {
     console.error(`[LeoRefresh] Failed for ${domain}:`, err.message);
     io.to(`domain:${domain}`).emit('scrape_complete', { success: false, source: 'leorefresh', error: err.message });
   } finally {
-    scrapeRegistry.end(domain);
+    claim.release();
   }
 }
 

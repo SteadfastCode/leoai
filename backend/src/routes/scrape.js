@@ -20,7 +20,9 @@ const { PRESERVED_SOURCES } = Chunk;
 
 // Currently active scrapes live in services/scrapeRegistry.js, NOT here — a Map
 // private to this file was invisible to LeoRefresh, so an unattended nightly
-// rescrape never showed up on /active (LEO-078).
+// rescrape never showed up on /active (LEO-078). The registry also REFUSES a
+// second crawl of a domain one is already running on (LEO-172); this route
+// answers that refusal with 409 and the holder's source and startedAt.
 
 function formatDuration(ms) {
   const s = Math.round(ms / 1000);
@@ -125,6 +127,10 @@ router.post('/', requireAuth(), async (req, res) => {
   // LEO-141 — the previous crawl's site-wide fingerprints and cached Pass-1 selectors
   const opts = { io: broadcastedIo, domain, crawlSettings: entity?.crawlSettings || {}, siteChrome: entity?.siteChrome || null };
 
+  // Declared out here, not in the try: the catch below releases it, and a const
+  // scoped to the try block is not in scope there (LEO-172).
+  let claim = null;
+
   try {
     let result;
     const storedPages = await ScrapedPage.find({ domain });
@@ -139,7 +145,28 @@ router.post('/', requireAuth(), async (req, res) => {
     // of the two actually exists.
     let runSnapshot = null;
 
-    scrapeRegistry.begin(domain, { url, name, mode, source: 'manual' });
+    // Nothing below this line may run while another crawl holds the domain
+    // (LEO-172). Both branches delete chunks and ScrapedPage rows for URLs the
+    // other crawl is writing, and the per-URL insert-before-delete gives no
+    // ordering between two crawls — whichever deletes last removes rows the
+    // other just inserted. The refusal is the registry's, not this route's: it
+    // is the one place that knows what is in flight, and asking it with a
+    // separate isActive() first would leave a gap between the question and the
+    // claim. 409, not 423 or 429 — the request conflicts with the state of the
+    // resource, and `activeCrawl` carries the same shape GET /active reports so
+    // the dashboard can name the crawl in the way rather than appearing to do
+    // nothing.
+    claim = scrapeRegistry.begin(domain, { url, name, mode, source: 'manual' });
+    if (!claim.ok) {
+      const holder = claim.holder;
+      logger.warn('scrape', `manual ${mode} refused — ${holder.source} crawl already running`, { since: holder.startedAt, holderMode: holder.mode }, domain);
+      return res.status(409).json({
+        error: holder.source === 'leorefresh'
+          ? 'A scheduled LeoRefresh crawl is already running on this site — try again once it finishes'
+          : 'A crawl is already running on this site — try again once it finishes',
+        activeCrawl: { domain, ...holder },
+      });
+    }
 
     if (isForce) {
       // Force rescrape: same as full scrape but triggered on an existing entity.
@@ -174,7 +201,7 @@ router.post('/', requireAuth(), async (req, res) => {
         durationFormatted: formatDuration(result.durationMs),
       };
 
-      scrapeRegistry.end(domain);
+      claim.release();
       broadcastedIo.to(`domain:${domain}`).emit('scrape_complete', summary);
       res.json(summary);
     } else {
@@ -276,12 +303,15 @@ router.post('/', requireAuth(), async (req, res) => {
       // no-ops — this is the copy the dashboard reads back.
       await recordLastScrape(domain, summary);
 
-      scrapeRegistry.end(domain);
+      claim.release();
       broadcastedIo.to(`domain:${domain}`).emit('scrape_complete', summary);
       res.json(summary);
     }
   } catch (err) {
-    scrapeRegistry.end(domain);
+    // `claim` is still null if the throw came from above it (the ScrapedPage
+    // read), and a refused claim's release is a no-op, so neither case can
+    // clear an entry this request never held (LEO-172).
+    claim?.release();
     logger.error('scrape', err.message, { stack: err.stack }, domain);
     res.status(500).json({ error: 'Scrape failed', details: err.message });
   }
