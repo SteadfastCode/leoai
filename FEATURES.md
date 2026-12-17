@@ -143,7 +143,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [ ] **(LEO-173) A restored snapshot is invisible to the next rescrape, and the restore deletes a page's chunks before it inserts the old ones**
+- [x] **(LEO-173) A restored snapshot is invisible to the next rescrape, and the restore deletes a page's chunks before it inserts the old ones**
   `POST /scrape/snapshots/:id/restore` (`backend/src/routes/scrape.js:78-106`) replaces the chunks for the archived
   URLs — `Chunk.deleteMany` at line 97, `Chunk.insertMany` at line 98 — and touches nothing else. `ScrapedPage` is
   imported at line 5 and `tallyChunkCounts` at line 10; neither is used in this handler.
