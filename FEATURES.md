@@ -703,6 +703,222 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
   quota block); the widget's own scroll behaviour; and the quota block and handoff test-and-set in the same
   file.
 
+- [ ] **(LEO-176) A linked brochure is never re-read unless the page linking to it changed, so its dates and prices go stale forever** [proposed]
+  `CLAUDE.md`'s own ingest rule says "**Exception: PDFs must always be re-fetched** (same URL, changed content is
+  undetectable by hash alone)". The one-hop linked-document path (LEO-144) breaks that rule in the one place it
+  matters most. `backend/src/services/scraper.js:1107` is `const docKnown = hashChanged ? null : storedHashMap`, and
+  `backend/src/services/linkedDocs.js:219` skips any document already in `known` — so on a weekly refresh a brochure
+  is re-read only when the HTML of the page that links to it changed. The motivating case is in that module's own
+  header: campcalvary.com/camps/mr/ states the Men's Retreat dates and prices only in a Drive brochure. An owner who
+  replaces the brochure in place — same Drive file id, same `.pdf` URL, new dates, new prices — changes nothing on
+  the linking page, so Leo keeps answering from last year's document indefinitely. Nothing else rescues it: the
+  staleness escape hatch (`staleUrlKeys`, `scraper.js:1049-1051`, `services/staleness.js`) is built from
+  `crawlSettings.staleDays`, defaults to 0 = disabled, and is consulted for pages only — `docKnown` reads neither it
+  nor `isPriority` nor `chromeStale`. Same-domain PDFs are fine and are not this item: they are ordinary pages, so
+  `fetchPage` re-reads them every rescrape and the hash comparison does its job. Only the off-domain hop skips.
+  A re-fetch is cheap by construction, which is why the fix is this small: a document whose text hashes to the
+  stored hash is fetched and then NOT re-embedded (`linkedDocs.js:393-403`), the hop is capped at
+  `MAX_DOCS_PER_CRAWL = 20` documents and `MAX_DOC_BYTES` each (`linkedDocs.js:74`), and every fetch is already
+  contained so a failure costs that document's chunks and nothing else.
+  Build: give documents their own re-read interval instead of inheriting the linking page's hash verdict. Add
+  `DOC_REREAD_DAYS = 7` to `linkedDocs.js` (one weekly refresh) and an optional `stale` Set parameter to
+  `noteDocLinks` that overrides the `known` skip at line 219, so a stored document last scraped longer ago than that
+  is re-read even when its linking page is byte-identical. `docKey` is `urlKey` (`linkedDocs.js:94`), the same
+  keying `storedHashMap` and `staleUrlKeys` use, so the caller builds the set with the existing
+  `isStale(p.lastScrapedAt, DOC_REREAD_DAYS, now)` over `storedPages` — no new date arithmetic. Then close the loop
+  so this does not become a nightly re-fetch: `embedLinkedDocs` must report the documents it fetched and found
+  unchanged (today they return in neither `chunks` nor `pages`, by the comment at `linkedDocs.js:396-400`), and
+  `rescrapeSite` folds them into its own `unchangedUrls`, which `scrapePersist.js:817` already uses to bump
+  `ScrapedPage.lastScrapedAt`. Without that, every night past the interval re-fetches every document forever.
+  Tiered logging: `LINKED_DOCS_LOG_LEVEL` already exists — at light tier the re-read line must name WHY it was
+  re-read (stale by N days) rather than just that it happened, so a surprise fetch is diagnosable from the log.
+  Files: `backend/src/services/linkedDocs.js`, `backend/src/services/scraper.js` (**restricted — ≤30 changed lines;
+  about 6, nowhere near the quota block, the handoff atomic test-and-set or `conversation.save()`**),
+  `backend/test/linked-docs.test.js`.
+  *Verify:* `node --test` on `noteDocLinks` with no DB — a stored document whose key is in `stale` is noted, the same
+  document with an empty `stale` set is skipped exactly as today, a `stale` set of `null`/`undefined` leaves today's
+  behaviour byte-identical, and the per-crawl cap and the `seen` accounting (LEO-161) still run before the stale
+  branch; plus `embedLinkedDocs` reporting an unchanged fetched document in its result without adding it to `chunks`
+  or `pages`. Confirm the stale assertion goes red against unmodified `main`. The existing
+  `backend/test/linked-docs.test.js` and `backend/test/page-retire.test.js` must stay green — retirement reads the
+  document URLs as evidence of reach, and this changes which list they appear in. `cd backend && yarn verify && yarn test`.
+  Out of scope: same-domain PDFs (already re-fetched every rescrape); raising `MAX_DOCS_PER_CRAWL` or any byte cap;
+  the Drive revision API or any HEAD/ETag conditional request; making `DOC_REREAD_DAYS` a per-entity setting;
+  `scrapeSite` (a full or force scrape already fetches every document it finds); and `services/embeddings.js`
+  (denylisted), so nothing about how the re-embed itself works.
+
+- [ ] **(LEO-177) `robots.txt` group matching is a substring search over the whole user-agent string, including its URL** [proposed]
+  `backend/src/services/robots.js:77` picks the group whose agent token is longest among those satisfying
+  `uaLower.includes(agent)`, and the string it searches is the entire user agent — `LEO_USER_AGENT` is
+  `'LeoAI/1.0 (+https://leo-ai.chat/crawler)'` (line 39). So the crawler answers to group names it has no business
+  answering to: `User-agent: ai` matches (inside "leoai"), and so do `crawler`, `chat`, `http`, `leo-ai`, `1.0` and
+  any other fragment of that URL. RFC 9309 §2.2.1 matches the PRODUCT TOKEN — `LeoAI` — and nothing else.
+  It breaks in both directions, which is why it is worth fixing rather than documenting. Over-obeying: a site with
+  `User-agent: crawler` / `Disallow: /` meaning "generic bots stay out" hands Leo a site-wide disallow, and with
+  `crawlSettings.honorRobots` on the entity's own pages are skipped — an owner who asked Leo to read their site gets
+  an empty knowledge base. Under-obeying: `crawler` is 7 characters and `*` is handled separately, so a group named
+  for someone else also WINS over the wildcard group by the longest-match rule at line 77, meaning a permissive
+  stranger's group can override a site-wide `Disallow: /` that was meant to apply to Leo. Both are a stranger's
+  robots.txt deciding Leo's behaviour by accident of spelling.
+  Build: extract a pure `productToken(ua)` in `robots.js` returning the text before the first `/`, whitespace or `(`,
+  lowercased (`'LeoAI/1.0 (+…)'` → `'leoai'`), and match in `pickGroup` against that token only. A robots agent
+  matches when the product token STARTS WITH it, which is the prefix rule Google's parser implements: `leo` and
+  `leoai` match, `ai`, `crawler`, `chat`, `http` and `leoai-bot` do not. Longest match still wins among the
+  survivors, and the `*` fallback is unchanged. State that prefix choice in a comment so the next reader has no
+  decision to make. Tiered logging: `robots.js` already logs per host — at light tier the line must name WHICH
+  group was matched and on what token, so a surprising disallow is diagnosable without re-fetching the file.
+  Files: `backend/src/services/robots.js`, `backend/test/robots.test.js`.
+  *Verify:* `node --test` on `productToken` and `parseRobots` with fixture bodies and no network — `User-agent: ai`,
+  `User-agent: crawler`, `User-agent: chat` and `User-agent: http` each fall through to the wildcard group;
+  `User-agent: LeoAI` and `User-agent: leo` still match with correct case-insensitivity; `User-agent: leoai-bot`
+  does NOT match; a group named for someone else no longer out-ranks `*` by length; a body with only `*` is
+  unchanged; and `productToken('')`/`productToken(null)` return `''` rather than throwing. Confirm the four
+  fall-through assertions go red against unmodified `main`. `cd backend && yarn verify && yarn test`.
+  Out of scope: `Crawl-delay` handling, path matching and `normalizePath` (unchanged); whether `honorRobots` defaults
+  on (LEO-124 settled the switch, and the default is Daniel's call); fetching or caching robots.txt; sitemap
+  directives; and `services/scraper.js`, which consumes the parsed rules and needs no change.
+
+- [ ] **(LEO-178) One short crawl wipes the site-chrome cache, and the stripped boilerplate comes back on top of the copy that replaced it** [proposed]
+  `boilerplate.report()` returns `fingerprints: kept.map(…)` (`backend/src/services/boilerplate.js:441`), and `kept`
+  derives from `detected()`, which returns `[]` whenever `pageCount < MIN_SITE_PAGES` (line 393, `MIN_SITE_PAGES = 5`
+  at line 133). `chromeUpdate` then writes whatever array it is handed — `if (siteChrome && Array.isArray(
+  siteChrome.fingerprints)) set['siteChrome.fingerprints'] = siteChrome.fingerprints` (lines 550-553) — and
+  `scrapePersist.js:807-811` calls it unconditionally on every rescrape. So any crawl that reads fewer than five
+  pages sets the entity's learned fingerprints to `[]`: a small site, a crawl where `honorRobots` disallowed most
+  paths, a night where fetches failed, or a rescrape that stopped early.
+  The damage is not just "the strip pauses". `scrapePersist.js:789-801` guards the preserved copy with
+  `if (siteWideChunks.length > 0)`, so the 'Site-wide info' chunk at `origin + '/#site-wide'` SURVIVES the wipe.
+  The next crawl then has no fingerprints to strip with, so every page's chunks carry the nav, footer and hours
+  blocks again — while the preserved copy of exactly that text is still sitting in the corpus. The site's chrome is
+  now embedded twice over, which is the duplication the whole LEO-141 pass exists to remove, and retrieval starts
+  returning the footer for questions the page body answers. It self-heals only when a crawl next reaches five pages,
+  and each boundary crossing re-embeds every page in the site through `chromeStale` (LEO-169).
+  Build: make an EMPTY result mean "this crawl learned nothing", not "there is nothing to learn". `report()` should
+  distinguish the two — a crawl under the page floor, or one where nothing cleared the ratio floor, is not evidence
+  that the previously learned fingerprints are wrong — and `chromeUpdate` should leave `siteChrome.fingerprints`
+  alone in that case rather than writing `[]`, exactly as the `siteWideChunks.length > 0` guard already leaves the
+  preserved copy alone. A crawl that DOES reach the floor and finds a different set still replaces it in full, so a
+  site that redesigns its footer is not stuck with the old one. `siteChrome.pageCount` must keep recording what this
+  crawl actually read, or the next reader cannot tell a held cache from a fresh one. Tiered logging: at light tier
+  one line naming the source of the decision — held, and because of which floor and what page count — never silence.
+  Files: `backend/src/services/boilerplate.js`, `backend/src/services/scrapePersist.js`,
+  `backend/test/boilerplate.test.js`, `backend/test/chrome-backfill.test.js`.
+  *Verify:* `node --test` with fixture pages and no DB — a four-page crawl leaves `chromeUpdate`'s `$set` without a
+  `siteChrome.fingerprints` key while still setting `siteChrome.pageCount`; a five-page crawl that finds blocks
+  writes them; a five-page crawl that finds none replaces a stored set with `[]` (a genuine "the chrome is gone"
+  verdict); and `chromeUpdate({})` / `chromeUpdate()` still return `{}` without throwing. Then `scrape-persist.test.js`
+  asserting the Entity write for an under-floor crawl does not clear a seeded fingerprint list. Confirm the
+  under-floor assertion goes red against unmodified `main`. `cd backend && yarn verify && yarn test`.
+  Out of scope: the value of `MIN_SITE_PAGES`, `MIN_RATIO` or `MIN_PAGES` themselves; the Pass-1 selector cache in
+  the same `$set` (`siteChrome.pass1*`), which has its own cached/fresh handling; the preserved 'Site-wide info'
+  chunk, which is already guarded; re-stripping pages retroactively; and `services/scraper.js` beyond what the
+  reporting change requires.
+
+- [ ] **(LEO-179) A transient Mongo error on one entity silently cancels the whole scheduler tick for every entity after it** [proposed]
+  All three hourly schedulers iterate entities and claim each one's period with an atomic stamp test-and-set before
+  doing the work — and in all three the claim sits OUTSIDE any `try`, so one rejected write throws out of the loop
+  and every entity later in the list is skipped with nothing logged. `services/retention.js:392` claims
+  `retentionLastSweepAt` outside the `try` that starts at line 403 (and `Conversation.find` at 408 is inside it);
+  `services/unansweredDigest.js:202-230` runs an unguarded `UnansweredQuestion.find` AND an unguarded claim before
+  the `try` around the send at line 235; `services/weeklyDigest.js:489` claims `lastWeeklyDigestAt` outside any
+  guard, as does the compensating rollback at line 516 — which is worse, because a throw there leaves the entity
+  claimed for a week it was never sent. `weeklyDigest` proves the intent: `collectStats` at line 457 IS wrapped and
+  `continue`s on failure, so per-entity containment is the pattern this code already means to follow.
+  The consequence is ordered and invisible: entities are processed in whatever order the query returns, so one
+  domain's transient write error costs every domain after it that hour. For retention, a day of privacy deletions an
+  owner was promised; for the digests, the hour, and for weekly entities that is the whole slot — the catch-up arm
+  re-arms only after its window. Nothing surfaces it: the error leaves the scheduler's own `catch` (if the cron
+  wrapper has one) with no domain named, and the per-entity light-tier lines that would say "holding" or "running"
+  are never reached for the entities that were skipped.
+  Build: wrap each loop body in a per-entity `try`/`catch` that logs through `services/logger` naming the domain and
+  the stage that failed, then `continue` — the containment `weeklyDigest`'s `collectStats` already demonstrates.
+  The claim must stay exactly where it is relative to the work (claim-then-do is deliberate and documented at
+  `retention.js:385-391`); only the blast radius changes. A caught error must NOT be counted as a send or a sweep in
+  the tick's return value, and `weeklyDigest`'s rollback needs its own guard so a failed rollback cannot mask the
+  send failure that triggered it. Tiered logging: at light tier one line per contained failure naming the domain,
+  the stage and the error message — a tick that silently did less must become a tick that says which entity cost it.
+  Files: `backend/src/services/retention.js`, `backend/src/services/unansweredDigest.js`,
+  `backend/src/services/weeklyDigest.js`, `backend/test/retention.test.js`,
+  `backend/test/unanswered-digest.test.js`, `backend/test/weekly-digest.test.js`.
+  *Verify:* `node --test` with injected models, no DB — for each of the three ticks, three entities where the MIDDLE
+  one's claiming `findOneAndUpdate` rejects: the tick resolves rather than throws, the first and third are still
+  processed, the return count reflects two and not three, and the failure is logged once naming the middle domain.
+  Plus `weeklyDigest` where the rollback itself rejects after a failed send: the tick still reaches the next entity.
+  Confirm each goes red against unmodified `main` — the current code rejects the whole tick. `cd backend && yarn verify && yarn test`.
+  Out of scope: retrying a contained failure within the same tick; the cron registration in `backend/index.js`
+  (denylisted); the catch-up windows, gap guards and `*Due` predicates, which are not touched; sending any real
+  email or SMS; `services/notifications.js`; and the daily-volume alert path, which is driven from the chat request
+  rather than from a tick.
+
+- [ ] **(LEO-180) `GET /api/admin/puppeteer-check` loads any URL a caller names in a real browser inside the production container** [proposed]
+  `backend/src/routes/admin.js:169-198` takes `?url=` as a comma-separated list, validates only that each parses and
+  is `http:`/`https:` (lines 176-183), caps the list at three, and hands them to `diagnose()`, which loads each one
+  in a real Chromium in the Railway container under both wait strategies. There is no host check of any kind, so
+  `?url=http://169.254.169.254/latest/meta-data/` fetches cloud metadata, `http://127.0.0.1:3000/...` reaches the
+  backend's own unexposed surface, and a private-range address reaches whatever else shares that network. The report
+  returns rendered text LENGTH rather than the body, which limits what comes back but does not stop the request from
+  being made, and a length is itself an oracle for which internal hosts and ports answer.
+  The guard for exactly this already exists in this repo and is already used one module away. LEO-152 added
+  `services/outboundGuard.js` — `assertPublicHost(hostname, deps)` (line 260) refuses a host that resolves to
+  loopback, link-local or a private network, with an injectable `resolve` so it is testable without DNS — and
+  `linkedDocs.js` calls it on every document hop and every redirect. The scraper's own fetches go through
+  `safeGet`. The browser diagnostic is the one outbound path in the backend that takes a caller-supplied host and
+  skips it. `router.use(requireAdminAuth)` at line 35 means a superadmin JWT or an API key is required, which is why
+  this is hardening rather than an open door — but an API key is a long-lived bearer string, the MCP server holds
+  one, and "an attacker needs the admin key" is a weaker boundary than "the request is refused".
+  Build: call `assertPublicHost(parsed.hostname)` for each URL in the validation loop, before anything is launched,
+  and answer 400 naming the refused host when it throws — the same shape the two existing 400s use, so the route's
+  contract does not change for any legitimate caller. Keep the refusal per URL rather than per request, and keep the
+  two `DIAG_DEFAULT_URLS` working. Tiered logging: at light tier one line per refusal naming the host and the reason
+  the guard gave, so a blocked diagnostic reads as a decision rather than as a broken endpoint.
+  Files: `backend/src/routes/admin.js`, `backend/test/puppeteer-diag-guard.test.js` (new).
+  *Verify:* `node --test` driving the real admin router over http the way `backend/test/kb-search.test.js` does, with
+  `diagnose` and the guard's `resolve` both stubbed so no browser launches and no DNS is used —
+  `?url=http://169.254.169.254/` answers 400 with `diagnose` provably not called, as do `http://127.0.0.1:9229/` and
+  a host resolving to `10.0.0.5`; a public host still reaches the stubbed `diagnose`; a mixed list refuses without
+  launching for any of them; the existing non-http protocol and unparseable-URL 400s are unchanged; and an
+  unauthenticated request is still 401. Confirm the metadata assertion goes red against unmodified `main`.
+  `cd backend && yarn verify && yarn test`.
+  Out of scope: `services/outboundGuard.js` itself (unchanged, and `services/embeddings.js` is denylisted);
+  rate-limiting or removing the diagnostic; the TOCTOU gap between the guard's resolve and Chromium's own (naming it
+  in a comment is enough — closing it needs a proxy or a Chromium host-resolver rule, which is its own item);
+  `backend/index.js`; and every other admin route.
+
+- [ ] **(LEO-181) A breadcrumb `<title>` makes "Home" the subject line of every chunk on the page** [proposed]
+  `services/chunkShape.js` gives an H1-less page a subject taken from its `<title>` and stamps it into the header of
+  every chunk on that page (LEO-147). `TITLE_SEP_RE` at line 59 is `/\s+(?:[|–—·•»>]|-)\s+/`, which counts `>` and
+  `»` as page/site separators, and `pageSubjectFromTitle` then takes `kept[0]` — the LEFTMOST part that is not a
+  spelling of the site's own name (lines 100-111). A breadcrumb title is exactly the shape that breaks: `"Home >
+  Camps > Men's Retreat"` splits to `['Home', 'Camps', "Men's Retreat"]`, none of which is a brand spelling, so the
+  subject is `Home`. Every chunk on the retreat page is then headed `[H1] Home`, and the one word that would have
+  made it findable — the subject on the RIGHT of the breadcrumb — is the one word thrown away. The module's own
+  comment at lines 55-58 shows the reasoning was about trailing site names (`'Page – Site'`), and notes that a colon
+  was excluded precisely because `'Camps: Men's Retreat'` names its subject on the right; a breadcrumb is the same
+  argument with a different character, and was missed.
+  This is a retrieval bug, not a cosmetic one: the header text is part of the embedded chunk, so a page whose subject
+  is replaced by "Home" loses the term a visitor would actually ask about, and several breadcrumbed pages on one site
+  all claim the same subject.
+  Build: treat `>` and `»` as BREADCRUMB separators rather than site separators. When the title splits on one of
+  those, the subject is the rightmost non-empty part (the leaf, minus a brand spelling if the site puts its name
+  last), while `|`, `–`, `—`, `·`, `•` and ` - ` keep today's leftmost-non-brand behaviour. A title mixing both —
+  `"Home > Camps > Men's Retreat | Camp Calvary"` — resolves the site separator first and then the breadcrumb, so
+  the subject is `Men's Retreat`. `MAX_SUBJECT_LEN`, the two-character floor and the brand-spelling logic are
+  unchanged. Tiered logging: the module already debugs `title "…" → parts […]` at verbose; at light tier name which
+  rule chose the subject, so a wrong header is traceable to the separator that produced it.
+  Files: `backend/src/services/chunkShape.js`, `backend/test/chunk-shape.test.js`.
+  *Verify:* `node --test` on `pageSubjectFromTitle`, pure and with no DB — `"Home > Camps > Men's Retreat"` →
+  `Men's Retreat`; `"Home » Shop » Bread"` → `Bread`; `"Home > Camps > Men's Retreat | Camp Calvary"` →
+  `Men's Retreat`; `"Men's Retreat – Camp Calvary"` and `"Camp Calvary | Men's Retreat"` keep today's answers;
+  `"Camps: Men's Retreat"` is still untouched by the colon rule; a trailing brand leaf (`"Home > Camp Calvary"`)
+  falls back rather than returning the brand; a title that is only separators returns `null`; and `null`/`''`/a
+  120-plus-character title behave exactly as now. Assert the three breadcrumb cases go red against unmodified `main`.
+  Then `backend/test/chunk-trailing-merge.test.js` and `backend/test/thin-group-floor.test.js` stay green — both
+  consume chunk headers. `cd backend && yarn verify && yarn test`.
+  Out of scope: changing when a page gets a title-derived subject at all (LEO-147 settled that); `[H1]`/`[H2]`
+  marker handling; `brandSpellings` and the hostname-label heuristic; `services/scraper.js` and
+  `services/rag.js` (restricted), which consume the header and need no change; re-chunking existing pages, which a
+  force rescrape does; and the `questions.json` fixture set.
+
 ## Block L — Backlog upkeep
 
 
@@ -715,6 +931,22 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 
 - [x] **(LEO-175) Backlog audit: file new candidates under Proposed** [not-before: 2026-12-22]
+  A standing upkeep item, last on purpose: it runs only when nothing above it is claimable.
+  For this item ONLY, `docs/wishlist.md`, `CLAUDE.md` "Known Issues" and "Alpha Roadmap", `docs/pricing-strategy.md`,
+  the outcomes under Completed Items, review files under `ops/leo-nightly/` and TODO/FIXME comments are candidate
+  sources. The wishlist holds full specs of features that already shipped, so for every candidate grep the code and
+  `git log` and confirm it is NOT built before filing it; re-proposing a shipped feature is the failure this item
+  exists to prevent. File 3–8 items under `## Proposed` in this file's exact format (next free ids, never reuse
+  one): a one-line title, then an indented body with what to build, the files involved, the verify commands, and
+  what is out of scope. Tag every filed item `[proposed]` — the routine
+  promotes it after a 48-hour veto window (the daily update says what is coming; `queue demote` holds one back). Skip anything needing a phone, a console, a credential or a pricing decision unless the
+  item IS that decision. Then renew this item: append a copy of this block at the bottom of Block L with the next
+  free id and the tag `[not-before: <today + 7 days as YYYY-MM-DD>]`, so it runs weekly. The PR touches only
+  FEATURES.md. *Verify:* `node <orchestrator> lint leoai --worktree` exits 0 and its `items` count covers
+  every item you filed (the `<orchestrator>` path is the one this runbook names for `diff-policy`). Do NOT
+  run `node ops/leo-nightly/build-state.js` — see the superseded note at the top of this file.
+
+- [ ] **(LEO-182) Backlog audit: file new candidates under Proposed** [not-before: 2026-12-29]
   A standing upkeep item, last on purpose: it runs only when nothing above it is claimable.
   For this item ONLY, `docs/wishlist.md`, `CLAUDE.md` "Known Issues" and "Alpha Roadmap", `docs/pricing-strategy.md`,
   the outcomes under Completed Items, review files under `ops/leo-nightly/` and TODO/FIXME comments are candidate
