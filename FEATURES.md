@@ -814,7 +814,7 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
   chunk, which is already guarded; re-stripping pages retroactively; and `services/scraper.js` beyond what the
   reporting change requires.
 
-- [ ] **(LEO-179) A transient Mongo error on one entity silently cancels the whole scheduler tick for every entity after it** [proposed]
+- [ ] **(LEO-179) A transient Mongo error on one entity silently cancels the whole scheduler tick for every entity after it** [needs-human]
   All three hourly schedulers iterate entities and claim each one's period with an atomic stamp test-and-set before
   doing the work — and in all three the claim sits OUTSIDE any `try`, so one rejected write throws out of the loop
   and every entity later in the list is skipped with nothing logged. `services/retention.js:392` claims
@@ -850,7 +850,7 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
   email or SMS; `services/notifications.js`; and the daily-volume alert path, which is driven from the chat request
   rather than from a tick.
 
-- [ ] **(LEO-180) `GET /api/admin/puppeteer-check` loads any URL a caller names in a real browser inside the production container** [proposed]
+- [ ] **(LEO-180) `GET /api/admin/puppeteer-check` loads any URL a caller names in a real browser inside the production container** [needs-human]
   `backend/src/routes/admin.js:169-198` takes `?url=` as a comma-separated list, validates only that each parses and
   is `http:`/`https:` (lines 176-183), caps the list at three, and hands them to `diagnose()`, which loads each one
   in a real Chromium in the Railway container under both wait strategies. There is no host check of any kind, so
