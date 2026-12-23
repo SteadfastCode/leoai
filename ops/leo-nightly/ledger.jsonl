@@ -747,3 +747,15 @@
 {"event":"complete","runId":"2026-12-22T05:22:32.106Z","item":"LEO-175","mergeSha":"9fac98bd4655c93a22d099d7a613c995bd0a861c","durationMin":12,"costUsd":null,"model":"claude-opus-5","effort":"xhigh","atUtc":"2026-12-22T05:36:11.092Z"}
 {"event":"note","text":"auto: re-tagged LEO-179 needs-human — names backend/index.js/, a path the routine may not change","source":"auto","command":"auto.retag","item":"LEO-179","atUtc":"2026-12-22T05:50:07.296Z"}
 {"event":"note","text":"auto: re-tagged LEO-180 needs-human — names backend/index.js/, a path the routine may not change","source":"auto","command":"auto.retag","item":"LEO-180","atUtc":"2026-12-22T05:50:07.297Z"}
+{"event":"ack","items":["LEO-129"],"by":"daniel","source":"bridge","atUtc":"2026-12-23T05:51:20.600Z"}
+{"event":"ack","items":["LEO-125"],"by":"daniel","source":"bridge","atUtc":"2026-12-23T05:51:20.600Z"}
+{"event":"ack","items":["LEO-126"],"by":"daniel","source":"bridge","atUtc":"2026-12-23T05:51:20.600Z"}
+{"event":"ack","items":["LEO-122"],"by":"daniel","source":"bridge","atUtc":"2026-12-23T05:51:20.600Z"}
+{"event":"ack","items":["LEO-123"],"by":"daniel","source":"bridge","atUtc":"2026-12-23T05:51:20.601Z"}
+{"event":"ack","items":["LEO-124"],"by":"daniel","source":"bridge","atUtc":"2026-12-23T05:51:20.601Z"}
+{"event":"ack","items":["LEO-120"],"by":"daniel","source":"bridge","atUtc":"2026-12-23T05:51:20.601Z"}
+{"event":"ack","items":["LEO-171"],"by":"daniel","source":"bridge","atUtc":"2026-12-23T05:51:20.601Z"}
+{"event":"ack","items":["LEO-172"],"by":"daniel","source":"bridge","atUtc":"2026-12-23T05:51:20.601Z"}
+{"event":"ack","items":["LEO-173"],"by":"daniel","source":"bridge","atUtc":"2026-12-23T05:51:20.601Z"}
+{"event":"ack","items":["LEO-174"],"by":"daniel","source":"bridge","atUtc":"2026-12-23T05:51:20.601Z"}
+{"event":"ack","items":["LEO-175"],"by":"daniel","source":"bridge","atUtc":"2026-12-23T05:51:20.601Z"}
