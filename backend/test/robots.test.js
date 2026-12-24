@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 
 const {
   LEO_USER_AGENT,
+  productToken,
   parseRobots,
   isDisallowed,
   matchingRule,
@@ -158,6 +159,142 @@ test('isDisallowed tolerates junk in place of rules', () => {
   for (const junk of [null, undefined, 'nope', 42, [null, undefined, {}]]) {
     assert.equal(isDisallowed(junk, '/cart'), false);
   }
+});
+
+// ── Group matching is on the PRODUCT TOKEN, not the whole UA (LEO-177) ─────
+//
+// LEO_USER_AGENT is 'LeoAI/1.0 (+https://leo-ai.chat/crawler)'. Matching groups
+// by searching that whole string for the agent name made Leo answer to every
+// fragment of its own version and contact URL — `ai`, `crawler`, `chat`, `http`,
+// `leo-ai`, `1.0` — which broke in both directions: a stranger's strict group
+// could empty an owner's knowledge base, and a stranger's permissive group could
+// out-rank a site-wide `Disallow: /` meant for everyone.
+
+test('productToken is the text before the first slash, space or paren, lowercased', () => {
+  assert.equal(productToken(LEO_USER_AGENT), 'leoai');
+  assert.equal(productToken('LeoAI/1.0 (+https://leo-ai.chat/crawler)'), 'leoai');
+  assert.equal(productToken('LeoAI'), 'leoai');
+  assert.equal(productToken('LeoAI/2.0'), 'leoai');
+  assert.equal(productToken('LeoAI (+https://leo-ai.chat/crawler)'), 'leoai');
+  assert.equal(productToken('Googlebot/2.1 (+http://www.google.com/bot.html)'), 'googlebot');
+  assert.equal(productToken('  LeoAI/1.0  '), 'leoai', 'surrounding whitespace is trimmed first');
+});
+
+test('productToken is total — no input makes it throw', () => {
+  for (const junk of ['', null, undefined, '   ', '/1.0', '(parenthetical)']) {
+    let token;
+    assert.doesNotThrow(() => { token = productToken(junk); }, `threw on ${JSON.stringify(junk)}`);
+    assert.equal(token, '', `expected '' for ${JSON.stringify(junk)}`);
+  }
+});
+
+test('a group named for a fragment of our UA falls through to the wildcard', () => {
+  // Each of these is a substring of LEO_USER_AGENT and nothing more. The old
+  // substring search handed every one of them the crawl.
+  for (const stranger of ['ai', 'crawler', 'chat', 'http', 'leo-ai', '1.0', 'leo-ai.chat']) {
+    const body = [
+      `User-agent: ${stranger}`,
+      'Disallow: /only-theirs',
+      '',
+      'User-agent: *',
+      'Disallow: /cart',
+    ].join('\n');
+    const { rules, agent } = parseRobots(body);
+    assert.deepEqual(rules, [{ allow: false, path: '/cart' }], `"${stranger}" must not match us`);
+    assert.equal(agent, '*', `"${stranger}" must leave the wildcard group in charge`);
+    assert.equal(isDisallowed(rules, '/only-theirs'), false, `"${stranger}" rules are not ours`);
+  }
+});
+
+test("a stranger's site-wide Disallow does not empty an owner's knowledge base", () => {
+  // The over-obeying direction: `User-agent: crawler / Disallow: /` means
+  // "generic bots stay out", and with honorRobots on it used to skip every page
+  // of the owner's own site.
+  const { rules, agent } = parseRobots('User-agent: crawler\nDisallow: /\n');
+  assert.deepEqual(rules, [], 'no group applies, so there are no rules at all');
+  assert.equal(agent, null, 'and the log says so rather than naming a group');
+  assert.equal(isDisallowed(rules, '/'), false);
+  assert.equal(isDisallowed(rules, '/menu'), false);
+});
+
+test("a stranger's group no longer out-ranks the wildcard by being longer", () => {
+  // The under-obeying direction: `crawler` is 7 characters to the wildcard's 1,
+  // so the longest-match rule used to hand a permissive stranger's group the
+  // power to override a site-wide Disallow that was meant for Leo too.
+  const body = [
+    'User-agent: *',
+    'Disallow: /',
+    '',
+    'User-agent: crawler',
+    'Disallow: /only-theirs',
+  ].join('\n');
+  const { rules, agent } = parseRobots(body);
+  assert.deepEqual(rules, [{ allow: false, path: '/' }], 'the wildcard group still governs us');
+  assert.equal(agent, '*');
+  assert.equal(isDisallowed(rules, '/menu'), true, 'the site-wide Disallow still applies');
+});
+
+test('a group that names us matches whatever its case, and so does a prefix of us', () => {
+  for (const ours of ['LeoAI', 'leoai', 'LEOAI', 'Leo', 'leo', 'L']) {
+    const body = [
+      'User-agent: *',
+      'Disallow: /',
+      '',
+      `User-agent: ${ours}`,
+      'Disallow: /private',
+    ].join('\n');
+    const { rules, agent } = parseRobots(body);
+    assert.deepEqual(rules, [{ allow: false, path: '/private' }], `"${ours}" must match us`);
+    assert.equal(agent, ours.toLowerCase());
+    assert.equal(isDisallowed(rules, '/menu'), false, `"${ours}" group must beat the wildcard`);
+  }
+});
+
+test('a group named for a crawler whose name EXTENDS ours is not ours', () => {
+  // The prefix runs one way only: our token must start with the agent, not the
+  // other way round. `leoai-bot` is somebody else.
+  const body = [
+    'User-agent: *',
+    'Disallow: /cart',
+    '',
+    'User-agent: leoai-bot',
+    'Disallow: /',
+  ].join('\n');
+  const { rules, agent } = parseRobots(body);
+  assert.deepEqual(rules, [{ allow: false, path: '/cart' }]);
+  assert.equal(agent, '*');
+  assert.equal(isDisallowed(rules, '/menu'), false, "leoai-bot's site-wide block is not ours");
+});
+
+test('the longest group that really names us still wins', () => {
+  const body = [
+    'User-agent: leo',
+    'Disallow: /short',
+    '',
+    'User-agent: leoai',
+    'Disallow: /long',
+  ].join('\n');
+  const { rules, agent } = parseRobots(body);
+  assert.deepEqual(rules, [{ allow: false, path: '/long' }]);
+  assert.equal(agent, 'leoai');
+});
+
+test('a body with only a wildcard group is unchanged, and reports the wildcard', () => {
+  const { rules, agent, token } = parseRobots('User-agent: *\nDisallow: /cart\n');
+  assert.deepEqual(rules, [{ allow: false, path: '/cart' }]);
+  assert.equal(agent, '*');
+  assert.equal(token, 'leoai', 'the token is reported for the log even when nothing matched it');
+});
+
+test('parseRobots resolves against whatever UA it is handed', () => {
+  const body = 'User-agent: *\nDisallow: /\n\nUser-agent: Googlebot\nDisallow: /g\n';
+  assert.deepEqual(parseRobots(body, 'Googlebot/2.1 (+http://www.google.com/bot.html)').agent, 'googlebot');
+  assert.deepEqual(parseRobots(body, 'Googlebot/2.1').rules, [{ allow: false, path: '/g' }]);
+  // Our own UA is not Googlebot however much of its URL looks familiar.
+  assert.equal(parseRobots(body, LEO_USER_AGENT).agent, '*');
+  // And an empty UA cannot match a named group.
+  assert.equal(parseRobots(body, '').agent, '*');
+  assert.equal(parseRobots('User-agent: Googlebot\nDisallow: /g\n', '').agent, null);
 });
 
 // ── The cached fetch: any error, redirect or non-200 is "no rules" ─────────
@@ -315,6 +452,10 @@ test('summariseRobots logs one line per host and never throws', async () => {
   const host = lines.find((l) => l.includes('https://example.com:') || l.includes('example.com: 1 URL(s)'));
   assert.ok(host, `expected a per-host line, got:\n${lines.join('\n')}`);
   assert.ok(lines.some((l) => l.includes('robots.txt fetched')), 'the light line names where the rules came from');
+  assert.ok(
+    lines.some((l) => l.includes('group: User-agent: * (no group named "leoai")')),
+    `the light line names which group answered and on what token, got:\n${lines.join('\n')}`
+  );
   assert.ok(lines.some((l) => l.includes('Crawl-delay 5s parsed and ignored')), 'the normal line reports the ignored delay');
   assert.ok(lines.some((l) => l.includes('Disallow: /cart')), 'the verbose line names the matching rule');
 });

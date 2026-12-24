@@ -27,7 +27,8 @@
 // Debug tiers — ROBOTS_LOG_LEVEL = off | light | normal | verbose:
 //   off             nothing
 //   light (default) one line per HOST naming where its rules came from
-//                   (fetched, cached or absent) and how many URLs they exclude
+//                   (fetched, cached or absent), WHICH User-agent group answered
+//                   and on what token, and how many URLs they exclude
 //   normal          adds each host's rule count and its parsed-but-ignored
 //                   Crawl-delay
 //   verbose         adds one line per excluded URL with the rule that matched
@@ -60,13 +61,48 @@ function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Pick the group whose agent token is the longest match for our UA, falling back
-// to `*`. A LeoAI-specific group therefore always beats the wildcard group, even
-// when the wildcard group is stricter.
+/**
+ * The PRODUCT TOKEN out of a user agent string: everything before the first `/`,
+ * whitespace or `(`, lowercased.
+ *
+ *   'LeoAI/1.0 (+https://leo-ai.chat/crawler)' → 'leoai'
+ *
+ * RFC 9309 §2.2.1 resolves robots.txt groups against this token and nothing
+ * else, which is the whole reason it is pulled out here: the full UA string also
+ * carries a version and a contact URL, so a substring search over it answers to
+ * `ai`, `crawler`, `chat`, `http`, `leo-ai` and `1.0` — group names belonging to
+ * someone else, or to nobody at all.
+ *
+ * Total: '', null and undefined all come back as '' rather than throwing.
+ *
+ * @param {string} ua
+ * @returns {string} lowercased product token, or '' when there isn't one
+ */
+function productToken(ua) {
+  const [token = ''] = String(ua ?? '').trim().split(/[/\s(]/, 1);
+  return token.toLowerCase();
+}
+
+// Pick the group that applies to us, falling back to `*`.
+//
+// THE MATCH RULE, decided once here so the next reader has no decision to make:
+// a robots.txt agent matches when our product token STARTS WITH it, compared
+// case-insensitively. That is the prefix rule Google's open-source parser
+// implements, and it is what makes `User-agent: leo` and `User-agent: LeoAI`
+// both ours while `ai`, `crawler`, `chat`, `http` and `leoai-bot` are not.
+//
+// Longest match still wins among the survivors, so a LeoAI-specific group beats
+// a shorter prefix of it, and any of them beats the wildcard group even when the
+// wildcard group is stricter. A group named for a DIFFERENT crawler can no
+// longer out-rank `*` just by being long, which the old substring search let it
+// do — see LEO-177.
+//
+// @returns {{group: object|null, agent: string|null}} the chosen group and the
+//   agent line that chose it ('*' for the fallback, null when nothing applies)
 function pickGroup(groups, ua) {
-  const uaLower = String(ua || '').toLowerCase();
+  const token = productToken(ua);
   let best = null;
-  let bestLen = -1;
+  let bestAgent = null;
   let wildcard = null;
   for (const group of groups) {
     for (const agent of group.agents) {
@@ -74,13 +110,14 @@ function pickGroup(groups, ua) {
         if (!wildcard) wildcard = group;
         continue;
       }
-      if (uaLower.includes(agent) && agent.length > bestLen) {
+      if (token && token.startsWith(agent) && agent.length > (bestAgent ? bestAgent.length : 0)) {
         best = group;
-        bestLen = agent.length;
+        bestAgent = agent;
       }
     }
   }
-  return best || wildcard;
+  if (best) return { group: best, agent: bestAgent };
+  return { group: wildcard, agent: wildcard ? '*' : null };
 }
 
 /**
@@ -93,8 +130,11 @@ function pickGroup(groups, ua) {
  *
  * @param {string} text robots.txt body
  * @param {string} ua user agent to resolve groups against
- * @returns {{rules: Array<{allow: boolean, path: string}>, crawlDelay: number|null}}
- *   rules in file order; crawlDelay is parsed for the record and never enforced.
+ * @returns {{rules: Array<{allow: boolean, path: string}>, crawlDelay: number|null,
+ *   agent: string|null, token: string}} rules in file order; crawlDelay is parsed
+ *   for the record and never enforced; `agent` is the User-agent line that chose
+ *   the group ('*' for the fallback, null when no group applies) and `token` the
+ *   product token it was matched against, both of them for the log.
  */
 function parseRobots(text, ua = LEO_USER_AGENT) {
   const groups = [];
@@ -136,8 +176,13 @@ function parseRobots(text, ua = LEO_USER_AGENT) {
     // Sitemap and anything else: ignored by design.
   }
 
-  const group = pickGroup(groups, ua);
-  return { rules: group ? group.rules : [], crawlDelay: group ? group.crawlDelay : null };
+  const { group, agent } = pickGroup(groups, ua);
+  return {
+    rules: group ? group.rules : [],
+    crawlDelay: group ? group.crawlDelay : null,
+    agent: group ? agent : null,
+    token: productToken(ua),
+  };
 }
 
 // Everything is compared on the PATHNAME alone — a query string is cut off
@@ -193,7 +238,7 @@ function isDisallowed(rules, pathname) {
 
 // ── Per-host fetch + cache ─────────────────────────────────────────────────
 
-const NO_RULES = { rules: [], crawlDelay: null };
+const NO_RULES = { rules: [], crawlDelay: null, agent: null, token: productToken(LEO_USER_AGENT) };
 
 const hostCache = new Map(); // origin → { rules, crawlDelay, from, at }
 const inflight = new Map();  // origin → Promise, for the concurrent first touch
@@ -224,7 +269,8 @@ async function defaultGet(url) {
  * no robots.txt, a site that 500s and a site behind a captcha are all the same
  * thing from here: no evidence, so nothing recorded and nothing excluded.
  *
- * @returns {Promise<{rules: Array, crawlDelay: number|null, from: 'fetched'|'cached'|'absent'}>}
+ * @returns {Promise<{rules: Array, crawlDelay: number|null, agent: string|null,
+ *   token: string, from: 'fetched'|'cached'|'absent'}>}
  */
 async function robotsFor(url, { get = defaultGet, now = Date.now } = {}) {
   let origin;
@@ -236,7 +282,10 @@ async function robotsFor(url, { get = defaultGet, now = Date.now } = {}) {
 
   const cached = hostCache.get(origin);
   if (cached && now() - cached.at < CACHE_TTL_MS) {
-    return { rules: cached.rules, crawlDelay: cached.crawlDelay, from: 'cached' };
+    return {
+      rules: cached.rules, crawlDelay: cached.crawlDelay,
+      agent: cached.agent, token: cached.token, from: 'cached',
+    };
   }
 
   // Coalesce the concurrent first touch of a host. The crawl fetches CONCURRENCY
@@ -247,7 +296,10 @@ async function robotsFor(url, { get = defaultGet, now = Date.now } = {}) {
   const pending = inflight.get(origin);
   if (pending) {
     const shared = await pending;
-    return { rules: shared.rules, crawlDelay: shared.crawlDelay, from: 'cached' };
+    return {
+      rules: shared.rules, crawlDelay: shared.crawlDelay,
+      agent: shared.agent, token: shared.token, from: 'cached',
+    };
   }
 
   const fetching = (async () => {
@@ -343,9 +395,16 @@ function summariseRobots(disallowed = [], label = '') {
       entry.from === 'fetched' ? 'robots.txt fetched'
       : entry.from === 'cached' ? 'robots.txt from cache'
       : 'no robots.txt (absent)';
+    // Which group answered is half of why a URL was excluded, so it belongs on
+    // the light line next to where the rules came from: a surprising disallow is
+    // then diagnosable from the log alone, without re-fetching robots.txt.
+    const matched =
+      entry.agent === null ? 'no group applied'
+      : entry.agent === '*' ? `User-agent: * (no group named "${entry.token}")`
+      : `User-agent: ${entry.agent} (matched product token "${entry.token}")`;
     debug(
       'light',
-      `${prefix}${origin}: ${excluded} URL(s) disallowed — source: ${source}`
+      `${prefix}${origin}: ${excluded} URL(s) disallowed — source: ${source}, group: ${matched}`
     );
     debug(
       'normal',
@@ -368,6 +427,7 @@ function summariseRobots(disallowed = [], label = '') {
 
 module.exports = {
   LEO_USER_AGENT,
+  productToken,
   parseRobots,
   isDisallowed,
   matchingRule,
