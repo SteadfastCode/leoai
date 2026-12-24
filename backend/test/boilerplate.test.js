@@ -73,6 +73,17 @@ function fixtureSite() {
   return pages;
 }
 
+/**
+ * MIN_SITE_PAGES pages that share no block at all — the site after its chrome
+ * was taken off, which is the one crawl whose empty result IS evidence (LEO-178).
+ */
+function bareSite() {
+  return fixtureSite().slice(0, MIN_SITE_PAGES).map((p, i) => ({
+    url: p.url,
+    text: [`[H1] Page ${i}`, `Body copy that belongs to page ${i} of the fixture site and to no other page of it.`].join('\n\n'),
+  }));
+}
+
 // The dosiedough.com footer, in the shape LEO-143's toParagraphs emits for a
 // <br>-separated block: one paragraph, one short line each.
 const HOURS = 'Monday - Saturday\n7 am - 2 pm\nSunday\n8 am - 2 pm';
@@ -134,8 +145,61 @@ test('the pass does not engage on a site under the page floor', () => {
   const chrome = createChromeTracker({ baseUrl: 'https://gbc.test' });
   chrome.note(small);
   const report = chrome.report();
-  assert.equal(report.pageCount, MIN_SITE_PAGES - 1);
-  assert.deepEqual(report.fingerprints, [], 'nothing is stripped on a tiny site');
+  assert.equal(report.pageCount, MIN_SITE_PAGES - 1, 'what the crawl read is recorded either way');
+  // LEO-178 — NO verdict, which is not the same fact as an EMPTY verdict.
+  assert.equal(report.learned, false, 'a crawl under the floor learned nothing about the site');
+  assert.equal(report.fingerprints, null, 'nothing is stripped on a tiny site');
+  assert.equal(report.blocks, null);
+});
+
+// --- a short crawl must not wipe the learned set (LEO-178) -------------------
+
+test('a crawl under the page floor holds the stored fingerprints instead of blanking them', () => {
+  // The item's case. Four pages read — a small site, a crawl where honorRobots
+  // disallowed most paths, a night where fetches failed, a rescrape that stopped
+  // early — so detected() is empty for lack of evidence, not because the site
+  // stopped repeating anything. Blanking the set here does not merely pause the
+  // strip: scrapePersist guards the preserved 'Site-wide info' chunk with
+  // `siteWideChunks.length > 0`, so that copy survives while the next crawl, with
+  // nothing to strip with, puts the same text back into every page's chunks.
+  const chrome = createChromeTracker({ known: [fingerprint(FOOTER)], baseUrl: 'https://gbc.test', domain: 'gbc.test' });
+  chrome.note(fixtureSite().slice(0, MIN_SITE_PAGES - 1));
+  const set = chromeUpdate({ siteChrome: chrome.report() });
+
+  assert.ok(!('siteChrome.fingerprints' in set), 'the stored set must be left exactly as it was');
+  assert.ok(!('siteChrome.blocks' in set), 'and so must the blocks the preserved copy was built from');
+  assert.ok(!('siteChrome.at' in set), 'nothing was learned, so nothing was learned at a date');
+  assert.equal(set['siteChrome.pageCount'], MIN_SITE_PAGES - 1,
+    'the page count this crawl read is still written, or a held cache reads as a confirmed one');
+});
+
+test('a crawl that reaches the page floor writes the set it found', () => {
+  const chrome = createChromeTracker({ baseUrl: 'https://gbc.test', domain: 'gbc.test' });
+  chrome.note(fixtureSite().slice(0, MIN_SITE_PAGES));
+  const report = chrome.report();
+  const set = chromeUpdate({ siteChrome: report });
+
+  assert.equal(report.learned, true, 'the floor was reached, so this crawl has a verdict');
+  assert.ok(set['siteChrome.fingerprints'].includes(fingerprint(FOOTER)), 'the footer is site-wide on all five');
+  assert.ok(set['siteChrome.blocks'].some((b) => b.includes('Lititz Pike')));
+  assert.equal(set['siteChrome.pageCount'], MIN_SITE_PAGES);
+  assert.ok(set['siteChrome.at'] instanceof Date);
+});
+
+test('a crawl that reaches the floor and finds no chrome DOES clear the stored set', () => {
+  // The other half of the distinction: this crawl read enough of the site to
+  // say something, and what it says is that nothing repeats any more. A site
+  // that redesigned or dropped its footer must not be stuck with the old set.
+  const chrome = createChromeTracker({ known: [fingerprint(FOOTER)], baseUrl: 'https://gbc.test', domain: 'gbc.test' });
+  chrome.note(bareSite());
+  const report = chrome.report();
+
+  assert.equal(report.learned, true);
+  assert.deepEqual(report.fingerprints, [], 'an empty verdict, genuinely reached');
+  const set = chromeUpdate({ siteChrome: report });
+  assert.deepEqual(set['siteChrome.fingerprints'], [], 'so the stored set is replaced in full');
+  assert.deepEqual(set['siteChrome.blocks'], []);
+  assert.equal(set['siteChrome.pageCount'], MIN_SITE_PAGES);
 });
 
 test('the recomputed set drops a block the site stopped repeating', () => {
@@ -427,5 +491,6 @@ test('chromeUpdate writes dotted keys and omits the half it was not given', () =
   const chromeOnly = chromeUpdate({ siteChrome: { fingerprints: [], blocks: [], pageCount: 2 }, pass1Filters: { exclude: [], include: [] } });
   assert.deepEqual(Object.keys(chromeOnly).sort(), ['siteChrome.at', 'siteChrome.blocks', 'siteChrome.fingerprints', 'siteChrome.pageCount']);
   assert.deepEqual(chromeUpdate({}), {});
+  assert.deepEqual(chromeUpdate(), {}, 'and no argument at all is not a write either');
   assert.deepEqual(chromeUpdate({ pass1Filters: { exclude: ['.y'] } })['siteChrome.pass1Exclude'], ['.y']);
 });

@@ -99,6 +99,23 @@
 // A block the site STOPS repeating moves the stamp too, so the page is
 // re-chunked and gets its paragraph back.
 //
+// Why a short crawl no longer wipes the cache (LEO-178). detected() returns []
+// both for "the whole site was read and nothing repeats" and for "fewer than
+// MIN_SITE_PAGES pages were read, so the pass never engaged" — and chromeUpdate
+// wrote whichever array it was handed, on every rescrape. So a small site, a
+// crawl where honorRobots disallowed most paths, a night where fetches failed
+// or a rescrape that stopped early set the entity's learned fingerprints to [].
+// That did not merely pause the strip. scrapePersist guards the preserved copy
+// with `siteWideChunks.length > 0`, so the 'Site-wide info' chunk SURVIVED the
+// wipe; the next crawl then had nothing to strip with, and every page's chunks
+// carried the nav, footer and hours blocks again while that preserved copy was
+// still in the corpus — the chrome embedded twice over, with retrieval handing
+// back the footer for questions the page body answers. It self-healed only when
+// a crawl next reached five pages, and each boundary crossing re-embedded the
+// whole site through chromeStale (LEO-169). report() now reports `learned` and
+// chromeUpdate holds the stored set when it is false; a crawl that DOES reach
+// the floor still replaces the set in full, empty included.
+//
 // Debug tiers — BOILERPLATE_LOG_LEVEL = off | light | normal | verbose:
 //   off              nothing
 //   light (default)  one line when the crawl's set is computed and one when a
@@ -110,7 +127,10 @@
 //                    chrome stamp alone (LEO-169); plus one naming how many
 //                    detected blocks the preserved copy had no room for and so
 //                    are NOT stripped, and how many of those this crawl was
-//                    still stripping (LEO-170)
+//                    still stripping (LEO-170); plus one when the crawl formed
+//                    no verdict at all and the stored fingerprints are HELD,
+//                    naming the floor, the page count behind it and how many
+//                    fingerprints are kept because of it (LEO-178)
 //   normal           adds every block the threshold rejected, with its count,
 //                    names each of those re-chunked pages with the stamp its
 //                    stored chunks carry and the one this crawl computed, and
@@ -351,7 +371,10 @@ function buildSiteWideContent(blocks, baseUrl) {
  *   whose content hash did not move.
  * `report()` — the set for the next crawl, plus the blocks behind it. Only the
  *   blocks the preserved copy actually holds: a block that does not fit is left
- *   on its pages rather than stripped and stored nowhere (LEO-170).
+ *   on its pages rather than stripped and stored nowhere (LEO-170). `learned`
+ *   is false, and both lists `null`, when this crawl could not form a verdict
+ *   at all — under the MIN_SITE_PAGES floor — as opposed to reaching the floor
+ *   and finding nothing repeated (LEO-178).
  * `siteWideChunks(embed)` — the crawl's embedded site-wide chunks, or [].
  */
 function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
@@ -407,6 +430,16 @@ function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
   }
 
   function report() {
+    // LEO-178 — "this crawl found no chrome" and "this crawl could not look" are
+    // different facts, and detected() returns [] for both: once when a block has
+    // to clear the ratio floor and none did, once when pageCount never reached
+    // MIN_SITE_PAGES and the pass did not engage at all. `learned` carries them
+    // apart, because only the first is evidence about the site. A crawl that
+    // read four pages — a small site, one where honorRobots disallowed most
+    // paths, a night where fetches failed, a rescrape that stopped early — says
+    // nothing about whether the fingerprints the last real crawl learned are
+    // still right, and chromeUpdate holds them instead of writing [].
+    const learned = pageCount >= MIN_SITE_PAGES;
     const hits = detected();
     // Only what the preserved copy actually holds may be stripped (LEO-170).
     const { groups, dropped } = splitSiteWide(hits);
@@ -431,15 +464,23 @@ function createChromeTracker({ known = [], baseUrl = '', domain = '' } = {}) {
         debug('normal', `${domain || baseUrl}: not stripping "${d.text.slice(0, 70)}" — source: ${why}, on ${d.pages}/${pageCount} pages`);
       }
     }
-    if (pageCount < MIN_SITE_PAGES) {
-      debug('light', `${domain || baseUrl}: no site-wide pass — source: ${pageCount} page(s) crawled, under the ${MIN_SITE_PAGES}-page floor`);
+    if (!learned) {
+      // Never silent, and it names the source of the DECISION, not just the
+      // count: which floor held, how many pages this crawl actually read, and
+      // how many stored fingerprints are being kept because of it (LEO-178).
+      debug('light', `${domain || baseUrl}: no site-wide pass, ${knownSet.size} stored fingerprint(s) HELD — source: ${pageCount} page(s) crawled, under the ${MIN_SITE_PAGES}-page floor, so this crawl's empty result is not evidence the stored set is wrong`);
     }
     if (stampStale > 0) {
       debug('light', `${domain || baseUrl}: ${stampStale} page(s) re-chunked with no content change — source: their stored chunks were built against a different chrome stamp (LEO-169 backfill)`);
     }
     return {
-      fingerprints: kept.map((h) => h.fp),
-      blocks: kept.map((h) => h.text),
+      // `null`, not `[]`: a reader that ignores `learned` and asks only whether
+      // it was handed an array of fingerprints gets the same answer (LEO-178).
+      learned,
+      fingerprints: learned ? kept.map((h) => h.fp) : null,
+      blocks: learned ? kept.map((h) => h.text) : null,
+      // What THIS crawl read, held verdict or not — without it the next reader
+      // cannot tell a held cache from a freshly confirmed one.
       pageCount,
     };
   }
@@ -546,14 +587,34 @@ async function cachedStructure(cache, compute) {
 /**
  * The Entity `$set` payload for a crawl result. Dotted keys so writing the
  * fingerprints never wipes the Pass-1 cache and vice versa.
+ *
+ * A crawl that learned nothing (`learned: false` from report() — under the
+ * MIN_SITE_PAGES floor) leaves `siteChrome.fingerprints` ALONE rather than
+ * writing its empty set (LEO-178). Blanking it was worse than pausing the
+ * strip: scrapePersist guards the preserved 'Site-wide info' chunk with
+ * `siteWideChunks.length > 0`, so that copy of the nav, footer and hours
+ * survives the wipe, and the next crawl — with nothing to strip with — embeds
+ * the same text again on every page. The site's chrome ends up in the corpus
+ * twice over, which is the duplication LEO-141 exists to remove.
+ *
+ * A crawl that DID reach the floor replaces the set in full, empty included, so
+ * a site that redesigns or drops its footer is never stuck with the old one.
+ * `pageCount` is written either way: it is what tells the next reader whether
+ * the stored fingerprints were confirmed by this crawl or merely held, and
+ * `siteChrome.at` stays the date the set was last actually learned.
  */
 function chromeUpdate({ siteChrome = null, pass1Filters = null } = {}) {
   const set = {};
-  if (siteChrome && Array.isArray(siteChrome.fingerprints)) {
+  // `learned` is absent only on a payload built by hand (tests, and the
+  // module's own callers all pass report()); such a payload is taken at its word.
+  const learned = siteChrome && siteChrome.learned !== false && Array.isArray(siteChrome.fingerprints);
+  if (learned) {
     set['siteChrome.fingerprints'] = siteChrome.fingerprints;
     set['siteChrome.blocks'] = siteChrome.blocks || [];
-    set['siteChrome.pageCount'] = siteChrome.pageCount || 0;
     set['siteChrome.at'] = new Date();
+  }
+  if (siteChrome && Number.isFinite(siteChrome.pageCount)) {
+    set['siteChrome.pageCount'] = siteChrome.pageCount;
   }
   if (pass1Filters && !pass1Filters.cached && ((pass1Filters.exclude || []).length || (pass1Filters.include || []).length)) {
     set['siteChrome.pass1Exclude'] = pass1Filters.exclude || [];
