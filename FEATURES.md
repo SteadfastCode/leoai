@@ -143,7 +143,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [ ] **(LEO-178) One short crawl wipes the site-chrome cache, and the stripped boilerplate comes back on top of the copy that replaced it**
+- [x] **(LEO-178) One short crawl wipes the site-chrome cache, and the stripped boilerplate comes back on top of the copy that replaced it**
   `boilerplate.report()` returns `fingerprints: kept.map(…)` (`backend/src/services/boilerplate.js:441`), and `kept`
   derives from `detected()`, which returns `[]` whenever `pageCount < MIN_SITE_PAGES` (line 393, `MIN_SITE_PAGES = 5`
   at line 133). `chromeUpdate` then writes whatever array it is handed — `if (siteChrome && Array.isArray(
