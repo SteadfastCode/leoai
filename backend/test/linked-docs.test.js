@@ -32,6 +32,7 @@ const {
   titleFromDisposition,
   MAX_DOC_BYTES,
   MAX_DOCS_PER_CRAWL,
+  DOC_REREAD_DAYS,
 } = require('../src/services/linkedDocs');
 
 const { chunkText } = require('../src/services/scraper');
@@ -204,6 +205,67 @@ test('documents past the per-crawl cap are accounted for too', () => {
   noteDocLinks(links, PAGE, SITE, docs, null, seen);
   assert.equal(docs.size, MAX_DOCS_PER_CRAWL, 'the cap still holds');
   assert.equal(seen.size, MAX_DOCS_PER_CRAWL + 7, 'and the cap is not read as a dead document either');
+});
+
+// LEO-176 — the linking page's hash verdict is actively wrong for a DOCUMENT: an
+// owner who replaces a brochure in place keeps the same Drive file id, the same
+// .pdf url and the same anchor text, so nothing on the page ever changes and the
+// stored copy would be inherited as "unchanged" for ever. Hence an interval of
+// its own, which the caller measures and passes in as `stale`.
+const DOC_URL = `https://drive.google.com/file/d/${DRIVE_ID}/view`;
+const DOC_STORED_KEY = `drive.google.com/file/d/${DRIVE_ID}/view`;
+const storedDoc = () => new Map([[DOC_STORED_KEY, 'stored-hash']]);
+
+test('a stored document whose key is stale is read again, though its linking page is byte-identical', () => {
+  const docs = new Map();
+  const seen = new Set();
+  noteDocLinks([DOC_URL, '/camps/'], PAGE, SITE, docs, storedDoc(), seen, new Set([DOC_STORED_KEY]));
+
+  assert.equal(docs.size, 1, 'the brochure is re-read on its own schedule, not the page\'s');
+  const [doc] = [...docs.values()];
+  assert.equal(doc.docUrl, DOC_URL);
+  assert.equal(doc.from, PAGE, 'still credited to the page the link was found on');
+  assert.deepEqual([...seen], [DOC_URL], 'and still accounted for as reached (LEO-161)');
+});
+
+test('an empty, null or absent `stale` set leaves the stored-document skip byte-identical', () => {
+  // The last two are the shape every caller but rescrapeSite passes — a full
+  // scrape, and the two tests above that call noteDocLinks with six arguments.
+  const cases = [['empty', new Set()], ['another document', new Set(['cdn.example.org/f/other.pdf'])],
+    ['null', null], ['absent', undefined]];
+  for (const [label, stale] of cases) {
+    const docs = new Map();
+    const seen = new Set();
+    noteDocLinks([DOC_URL], PAGE, SITE, docs, storedDoc(), seen, stale);
+    assert.equal(docs.size, 0, `stale = ${label} must still re-fetch nothing`);
+    assert.deepEqual([...seen], [DOC_URL], `stale = ${label} must still account for the document`);
+  }
+  // A `stale` set is also no reason to fetch a document that is not stored at all
+  // twice, or to fetch one the entity's own crawl owns.
+  const docs = new Map();
+  noteDocLinks([DOC_URL, DOC_URL], PAGE, SITE, docs, null, null, new Set([DOC_STORED_KEY]));
+  assert.equal(docs.size, 1, 'the same document is still noted once');
+});
+
+test('the per-crawl cap and the seen accounting still run before the stale branch', () => {
+  const known = new Map();
+  const stale = new Set();
+  const links = [];
+  for (let i = 0; i < MAX_DOCS_PER_CRAWL + 7; i++) {
+    links.push(`https://cdn.example.org/f/doc-${i}.pdf`);
+    known.set(`cdn.example.org/f/doc-${i}.pdf`, 'stored-hash');
+    stale.add(`cdn.example.org/f/doc-${i}.pdf`);
+  }
+  const docs = new Map();
+  const seen = new Set();
+  noteDocLinks(links, PAGE, SITE, docs, known, seen, stale);
+
+  assert.equal(docs.size, MAX_DOCS_PER_CRAWL, 'a whole site of stale documents still stops at the cap');
+  assert.equal(seen.size, MAX_DOCS_PER_CRAWL + 7, 'and every one of them is still evidence of reach');
+});
+
+test('the re-read interval is one weekly refresh', () => {
+  assert.equal(DOC_REREAD_DAYS, 7);
 });
 
 // ── Fetching ───────────────────────────────────────────────────────────────
@@ -382,7 +444,9 @@ test('a document whose text still hashes to the stored hash is not re-embedded',
   const again = await embedLinkedDocs(docsWith(BROCHURE), {
     chunkText, fetch, known, embed: async () => { throw new Error('must not embed'); },
   });
-  assert.deepEqual(again, { chunks: [], pages: [] });
+  // Nothing re-embedded, and the document named in `unchanged` so the caller can
+  // record that it looked (LEO-176) — see the dedicated test below.
+  assert.deepEqual(again, { chunks: [], pages: [], unchanged: [BROCHURE.docUrl] });
 
   // A changed brochure under the same url IS re-read.
   const changed = await embedLinkedDocs(docsWith(BROCHURE), {
@@ -394,27 +458,65 @@ test('a document whose text still hashes to the stored hash is not re-embedded',
   assert.notEqual(changed.pages[0].hash, first.pages[0].hash);
 });
 
+// LEO-176 — the other half: without this report the row keeps its old
+// lastScrapedAt, reads as stale again tomorrow night, and the weekly re-read is a
+// nightly re-fetch for ever.
+test('a document fetched and found unchanged is reported, without entering chunks or pages', async () => {
+  const fetch = async () => ({ text: brochure, title: 'Brochure' });
+  const first = await embedLinkedDocs(docsWith(BROCHURE), { chunkText, fetch, embed: async (t) => t.map(() => [1]) });
+  assert.deepEqual(first.unchanged, [], 'a document read for the first time is not "unchanged"');
+
+  const known = new Map([[DOC_STORED_KEY, first.pages[0].hash]]);
+  const again = await embedLinkedDocs(docsWith(BROCHURE), {
+    chunkText, fetch, known, embed: async () => { throw new Error('must not embed'); },
+  });
+  assert.deepEqual(again.unchanged, [BROCHURE.docUrl], 'the crawl read it tonight, and says so');
+  assert.deepEqual(again.chunks, [], 'nothing re-embedded');
+  assert.deepEqual(again.pages, [], 'and no page entry: no new hash to write, no chunks to file');
+
+  // A changed brochure takes the other path — pages, never unchanged.
+  const changed = await embedLinkedDocs(docsWith(BROCHURE), {
+    chunkText, known,
+    fetch: async () => ({ text: brochure.replace('$199', '$219'), title: 'Brochure' }),
+    embed: async (t) => t.map(() => [1]),
+  });
+  assert.deepEqual(changed.unchanged, []);
+  assert.equal(changed.pages.length, 1, 'the new hash is written instead');
+
+  // An embed that fails for the OTHER document in the same crawl must not lose the
+  // verdict for this one: it was read and found unchanged either way.
+  const mixed = await embedLinkedDocs(new Map([
+    [BROCHURE.docUrl, BROCHURE],
+    ['https://cdn.example.org/f/menu.pdf', { kind: 'pdf', id: null, docUrl: 'https://cdn.example.org/f/menu.pdf', fetchUrl: 'https://cdn.example.org/f/menu.pdf', from: PAGE }],
+  ]), {
+    chunkText, known,
+    fetch: async (doc) => ({ text: doc.docUrl === BROCHURE.docUrl ? brochure : `${brochure}\nmenu`, title: 'Brochure' }),
+    embed: async () => { throw new Error('voyage: retries exhausted'); },
+  });
+  assert.deepEqual(mixed, { chunks: [], pages: [], unchanged: [BROCHURE.docUrl] });
+});
+
 test('a skipped document, a throwing fetch and a failed embed all cost only the document', async () => {
   const skipped = await embedLinkedDocs(docsWith(BROCHURE), {
     chunkText, fetch: async () => ({ skip: 'sign_in_required' }),
     embed: async () => { throw new Error('must not embed'); },
   });
-  assert.deepEqual(skipped, { chunks: [], pages: [] });
+  assert.deepEqual(skipped, { chunks: [], pages: [], unchanged: [] }, 'a document never read is not "unchanged"');
 
   const threw = await embedLinkedDocs(docsWith(BROCHURE), {
     chunkText, fetch: async () => { throw new Error('boom'); }, embed: async (t) => t.map(() => [1]),
   });
-  assert.deepEqual(threw, { chunks: [], pages: [] });
+  assert.deepEqual(threw, { chunks: [], pages: [], unchanged: [] });
 
   const embedFailed = await embedLinkedDocs(docsWith(BROCHURE), {
     chunkText, fetch: async () => ({ text: brochure, title: 'Brochure' }),
     embed: async () => { throw new Error('voyage: retries exhausted'); },
   });
-  assert.deepEqual(embedFailed, { chunks: [], pages: [] }, 'a crawl never fails over a brochure');
+  assert.deepEqual(embedFailed, { chunks: [], pages: [], unchanged: [] }, 'a crawl never fails over a brochure');
 });
 
 test('no documents, or no chunker, is a no-op', async () => {
-  assert.deepEqual(await embedLinkedDocs(new Map(), { chunkText }), { chunks: [], pages: [] });
-  assert.deepEqual(await embedLinkedDocs(docsWith(BROCHURE), {}), { chunks: [], pages: [] });
-  assert.deepEqual(await embedLinkedDocs(null, { chunkText }), { chunks: [], pages: [] });
+  assert.deepEqual(await embedLinkedDocs(new Map(), { chunkText }), { chunks: [], pages: [], unchanged: [] });
+  assert.deepEqual(await embedLinkedDocs(docsWith(BROCHURE), {}), { chunks: [], pages: [], unchanged: [] });
+  assert.deepEqual(await embedLinkedDocs(null, { chunkText }), { chunks: [], pages: [], unchanged: [] });
 });
