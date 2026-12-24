@@ -76,10 +76,10 @@
     "LEO-176": {
       "order": 5,
       "title": "A linked brochure is never re-read unless the page linking to it changed, so its dates and prices go stale forever",
-      "status": "pending",
-      "attempts": 0,
+      "status": "claimed",
+      "attempts": 1,
       "cluster": null,
-      "branch": null,
+      "branch": "routine/item/LEO-176",
       "dependsOn": [],
       "needsHuman": false,
       "proposed": false,
@@ -87,8 +87,8 @@
       "distribute": null,
       "coldReview": false,
       "notBefore": null,
-      "claimedAtUtc": null,
-      "runId": null,
+      "claimedAtUtc": "2026-12-24T05:49:05.112Z",
+      "runId": "2026-12-24T05:47:28.303Z",
       "lastFail": null
     },
     "LEO-177": {

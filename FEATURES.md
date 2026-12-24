@@ -141,7 +141,7 @@ This section has no gate of its own, which is the only honest place to put it ba
 It sits above "## Block L — Backlog upkeep" on purpose: returned work should go before the
 standing audit, which is last so it runs only when nothing else is claimable.
 
-- [ ] **(LEO-176) A linked brochure is never re-read unless the page linking to it changed, so its dates and prices go stale forever**
+- [x] **(LEO-176) A linked brochure is never re-read unless the page linking to it changed, so its dates and prices go stale forever**
   `CLAUDE.md`'s own ingest rule says "**Exception: PDFs must always be re-fetched** (same URL, changed content is
   undetectable by hash alone)". The one-hop linked-document path (LEO-144) breaks that rule in the one place it
   matters most. `backend/src/services/scraper.js:1107` is `const docKnown = hashChanged ? null : storedHashMap`, and
