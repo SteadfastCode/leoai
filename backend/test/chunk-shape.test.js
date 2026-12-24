@@ -171,11 +171,60 @@ test('pageSubjectFromTitle: nothing to drop, nothing to split', () => {
   assert.equal(pageSubjectFromTitle('Summer Camp – Lititz Ministries', url), 'Summer Camp');
 });
 
+// LEO-181: '>' and '»' are breadcrumbs, and a breadcrumb names its subject on
+// the RIGHT. While they sat in the site-separator list, the leftmost-part rule
+// gave 'Home > Camps > Men's Retreat' the subject 'Home' and stamped it into the
+// header of every chunk on the page — and every other breadcrumbed page on the
+// site claimed the same subject.
+test('pageSubjectFromTitle: a breadcrumb title names its subject on the right', () => {
+  const url = 'https://campcalvary.com/camps/mr/';
+  assert.equal(pageSubjectFromTitle("Home > Camps > Men's Retreat", url), "Men's Retreat");
+  assert.equal(pageSubjectFromTitle('Home » Shop » Bread',
+    'https://shop.harvestlanefarm.com/breads/sourdough'), 'Bread');
+  // Both families in one title: the site separator resolves first, then the trail.
+  assert.equal(pageSubjectFromTitle("Home > Camps > Men's Retreat | Camp Calvary", url), "Men's Retreat");
+  assert.equal(pageSubjectFromTitle("Camp Calvary » Camps » Men's Retreat", url), "Men's Retreat");
+  // A two-crumb trail is still a trail.
+  assert.equal(pageSubjectFromTitle('Home > Directions', url), 'Directions');
+});
+
+test('pageSubjectFromTitle: site separators keep their leftmost-part answer', () => {
+  const url = 'https://campcalvary.com/camps/mr/';
+  // The cases LEO-147 settled, re-asserted next to the breadcrumb rule so a
+  // change to one cannot quietly swap the other's answer.
+  assert.equal(pageSubjectFromTitle("Men's Retreat – Camp Calvary", url), "Men's Retreat");
+  assert.equal(pageSubjectFromTitle("Camp Calvary | Men's Retreat", url), "Men's Retreat");
+  assert.equal(pageSubjectFromTitle("Summer Camp — Lititz Ministries", url), 'Summer Camp');
+  assert.equal(pageSubjectFromTitle("Men's Retreat · Camp Calvary", url), "Men's Retreat");
+  // Still no colon rule: 'Camps: Men's Retreat' names its subject on the right.
+  assert.equal(pageSubjectFromTitle("Camps: Men's Retreat", url), "Camps: Men's Retreat");
+});
+
+test('pageSubjectFromTitle: a trailing brand leaf falls back, separators alone give nothing', () => {
+  const url = 'https://campcalvary.com/camps/mr/';
+  // The site puts its own name at the END of the trail: drop it and take the
+  // crumb before it, never hand back the brand as the page's subject.
+  assert.equal(pageSubjectFromTitle('Home > Camp Calvary', url), 'Home');
+  assert.equal(pageSubjectFromTitle('Camps » Camp Calvary', url), 'Camps');
+  // Nothing but separators is not a subject.
+  assert.equal(pageSubjectFromTitle(' > ', url), null);
+  assert.equal(pageSubjectFromTitle(' > > > ', url), null);
+  assert.equal(pageSubjectFromTitle(' » ', url), null);
+  // Unchanged edges.
+  assert.equal(pageSubjectFromTitle('', url), null);
+  assert.equal(pageSubjectFromTitle(null, url), null);
+  assert.equal(pageSubjectFromTitle('   ', url), null);
+});
+
 test('pageSubjectFromTitle: a keyword-stuffed title is clipped, not carried into every header', () => {
   const stuffed = `Men's Retreat ${'keyword '.repeat(40)}`.trim();
   const subject = pageSubjectFromTitle(stuffed, 'https://campcalvary.com/camps/mr/');
   assert.ok(subject.length <= 120, `expected a clipped subject, got ${subject.length} chars`);
   assert.match(subject, /^Men's Retreat/);
+  // A stuffed breadcrumb leaf is clipped by the same floor and ceiling.
+  const leaf = pageSubjectFromTitle(`Home > Camps > ${stuffed}`, 'https://campcalvary.com/camps/mr/');
+  assert.ok(leaf.length <= 120, `expected a clipped leaf, got ${leaf.length} chars`);
+  assert.match(leaf, /^Men's Retreat/);
 });
 
 test('withTitleHeading: only ever adds an H1 to a page that has none', () => {
@@ -231,4 +280,22 @@ test('a page that has its own H1 is untouched end to end', () => {
   assert.equal(chunk.pageH1, 'Burk Digital');
   assert.match(chunk.content, /\[H1\] Burk Digital/);
   assert.ok(!chunk.content.includes('[H1] Services'), 'the <title> must not displace a real H1');
+});
+
+test('a breadcrumbed H1-less page carries the leaf, not "Home", end to end (LEO-181)', () => {
+  // Same page as the MR fixture, titled the way a breadcrumb plugin titles it.
+  // Before LEO-181 every chunk here was headed '[H1] Home', and so was every
+  // chunk of every other breadcrumbed page on the site.
+  const filler = `${'This is the body of the section. '.repeat(30)}`;
+  const html = `<!doctype html>
+    <html><head><title>Home &gt; Camps &gt; Men's Retreat | Camp Calvary</title></head><body>
+      <h2 id="mens-retreat">Men's Retreat</h2><p>${filler}</p><p>${filler}</p>
+      <h2 id="will-galkin">Will Galkin</h2><p>${filler}</p><p>${filler}</p>
+    </body></html>`;
+  const chunks = chunkText(extract(html, MR_URL), MR_URL);
+  assert.ok(chunks.length > 1, 'fixture must split to prove every chunk carries the subject');
+  for (const c of chunks) {
+    assert.equal(c.pageH1, "Men's Retreat");
+    assert.ok(!c.content.includes('[H1] Home'), 'the breadcrumb root must never be the subject');
+  }
 });

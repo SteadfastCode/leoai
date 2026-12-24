@@ -31,9 +31,13 @@
 //                   change: the measured length that kept a page whole and the
 //                   split it avoided, and where a synthesised pageH1 came from
 //                   (<title> or first heading) with the raw title it came from
+//                   and, for a title, WHICH separator rule picked the subject
+//                   out of it — so a wrong header is traceable to the character
+//                   that produced it (LEO-181)
 //   normal          adds the pages the rules left alone, and why (page is over
 //                   max, page already has an H1, nothing to take a subject from)
-//   verbose         adds the per-section lengths and the title parts considered
+//   verbose         adds the per-section lengths, the title parts considered,
+//                   and the breadcrumb crumbs within the chosen part
 
 const TIERS = { off: 0, light: 1, normal: 2, verbose: 3 };
 
@@ -56,7 +60,21 @@ const HEADING_RE     = /^\[H([123])(?:#([^\]\s]*))?\]\s+(.*)$/;
 // surrounded by whitespace — a bare hyphen is part of words like 'Pre-K'. A
 // colon is deliberately NOT one: 'Camps: Men's Retreat' names its subject on
 // the right of it, so splitting there would throw the subject away.
-const TITLE_SEP_RE = /\s+(?:[|–—·•»>]|-)\s+/;
+const SITE_SEP_RE = /\s+(?:[|–—·•]|-)\s+/;
+
+// '>' and '»' are BREADCRUMB separators, not site separators (LEO-181). They
+// used to sit in the list above, where the leftmost-part rule made
+// 'Home > Camps > Men's Retreat' claim the subject 'Home' and stamped it into
+// the header of every chunk on the page — throwing away the one word a visitor
+// would ask about. A breadcrumb is the colon argument with a different
+// character: it names its subject on the RIGHT, as its last crumb.
+const CRUMB_SEP_RE = /\s+(?:[»>])\s+/;
+
+// The separator character that actually produced a split, for the light log.
+const firstSep = (text, re) => {
+  const m = re.exec(text);
+  return m ? m[0].trim() : '';
+};
 
 // A page title longer than this is keyword stuffing, not a subject line, and it
 // would ride along in the header of every chunk on the page.
@@ -84,31 +102,72 @@ function clip(text) {
   return (space > 40 ? cut.slice(0, space) : cut).trim();
 }
 
+// The parts that are not a spelling of the site's own name (and are not empty
+// once normalised). May come back empty, which the callers read as 'no part
+// survived the filter' and fall back to a raw part at their own end of the title.
+const dropBrand = (parts, brands) => parts.filter((p) => {
+  const n = norm(p);
+  return n.length > 0 && !brands.has(n);
+});
+
 /**
- * The page's subject as declared by its <title>, with the site's own name dropped.
+ * The page's subject as declared by its <title>, plus the rule that chose it.
  *
- * 'Men's Retreat – Camp Calvary' and 'Camp Calvary | Men's Retreat' both give
- * "Men's Retreat": the part that matches the hostname is dropped wherever it
- * sits, rather than assuming the suffix order. When no part looks like the site
- * name the first part is taken, which is the common 'Page – Site' shape.
+ * Two separator families, resolved in this order:
  *
- * Returns null when there is nothing usable.
+ *   1. Site separators (| – — · • and ' - '). 'Men's Retreat – Camp Calvary'
+ *      and 'Camp Calvary | Men's Retreat' both give "Men's Retreat": the part
+ *      that matches the hostname is dropped wherever it sits, rather than
+ *      assuming the suffix order. When no part looks like the site name the
+ *      FIRST part is taken, which is the common 'Page – Site' shape.
+ *   2. Breadcrumbs (> and ») inside whatever part step 1 left. The subject is
+ *      the LAST crumb — minus a brand spelling, for a site that puts its name
+ *      at the end of the trail. So 'Home > Camps > Men's Retreat' is the
+ *      retreat, not the home page, and a title with both families —
+ *      'Home > Camps > Men's Retreat | Camp Calvary' — drops the site name
+ *      first and then walks the trail to its leaf.
+ *
+ * Returns { subject: null } when there is nothing usable: no title, nothing but
+ * separators, or a leaf under the two-character floor.
  */
-function pageSubjectFromTitle(title, url) {
+function titleSubject(title, url) {
   const raw = String(title || '').replace(/\s+/g, ' ').trim();
-  if (!raw) return null;
-  const parts = raw.split(TITLE_SEP_RE).map((p) => p.trim()).filter(Boolean);
-  if (parts.length === 0) return null;
-  debug('verbose', `title "${raw}" → parts [${parts.join(' § ')}]`);
-  if (parts.length === 1) return clip(parts[0]).length >= 2 ? clip(parts[0]) : null;
+  if (!raw) return { subject: null, rule: 'no <title>' };
 
   const brands = brandSpellings(url);
-  const kept = parts.filter((p) => {
-    const n = norm(p);
-    return n.length > 0 && !brands.has(n);
-  });
-  const subject = clip((kept.length > 0 ? kept[0] : parts[0]));
-  return subject.length >= 2 ? subject : null;
+  const parts = raw.split(SITE_SEP_RE).map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) return { subject: null, rule: 'nothing but separators' };
+  debug('verbose', `title "${raw}" → parts [${parts.join(' § ')}]`);
+
+  // 1. Site separator: keep the leftmost part that is not the site's own name.
+  let candidate = parts[0];
+  let rule = 'the whole <title>, no separator in it';
+  if (parts.length > 1) {
+    const kept = dropBrand(parts, brands);
+    candidate = kept.length > 0 ? kept[0] : parts[0];
+    rule = `leftmost part that is not the site name, split on "${firstSep(raw, SITE_SEP_RE)}"`;
+  }
+
+  // 2. Breadcrumb: the subject is the trail's leaf, not its root.
+  const crumbs = candidate.split(CRUMB_SEP_RE).map((p) => p.trim()).filter(Boolean);
+  if (crumbs.length > 1) {
+    debug('verbose', `breadcrumb "${candidate}" → crumbs [${crumbs.join(' § ')}]`);
+    const kept = dropBrand(crumbs, brands);
+    rule = `last breadcrumb that is not the site name, split on "${firstSep(candidate, CRUMB_SEP_RE)}"`;
+    candidate = kept.length > 0 ? kept[kept.length - 1] : crumbs[crumbs.length - 1];
+  }
+
+  const subject = clip(candidate);
+  if (subject.length < 2) return { subject: null, rule: `${rule} — under the 2-character floor` };
+  return { subject, rule };
+}
+
+/**
+ * The page's subject as declared by its <title>, with the site's own name
+ * dropped. See titleSubject for the rules. Returns null when nothing is usable.
+ */
+function pageSubjectFromTitle(title, url) {
+  return titleSubject(title, url).subject;
 }
 
 // First [H2]/[H3] heading in the extracted text, anchor stripped. Used only when
@@ -144,14 +203,14 @@ function withTitleHeading(text, title, url) {
     debug('normal', `${url}: page has its own [H1] — unchanged`);
     return body;
   }
-  const fromTitle = pageSubjectFromTitle(title, url);
+  const { subject: fromTitle, rule } = titleSubject(title, url);
   const subject = fromTitle || firstHeadingOf(body);
   if (!subject) {
-    debug('normal', `${url}: no [H1], and no <title> or heading to take a subject from — unchanged`);
+    debug('normal', `${url}: no [H1], and no <title> or heading to take a subject from (${rule}) — unchanged`);
     return body;
   }
   debug('light', `${url}: no [H1] in body — pageH1 "${subject}" ← ${fromTitle
-    ? `<title> "${String(title).replace(/\s+/g, ' ').trim()}"`
+    ? `<title> "${String(title).replace(/\s+/g, ' ').trim()}" by ${rule}`
     : 'first heading on the page'}`);
   return `[H1] ${subject}\n\n${body}`;
 }
