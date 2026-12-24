@@ -17,7 +17,7 @@ const { REASONS } = require('./fetchFailure');
 const { summariseRobots } = require('./robots');
 const { sweepChunks, mergeSweep, logSweep } = require('./scanSweep');
 const { planRetirement, applyRetirement } = require('./pageRetire');
-const { chromeUpdate } = require('./boilerplate'); // LEO-141
+const { chromeUpdate, MIN_SITE_PAGES } = require('./boilerplate'); // LEO-141/178
 const { collapseStoredSpellings } = require('./urlCollapse'); // LEO-164
 
 const MAX_SNAPSHOTS_PER_DOMAIN = 10;
@@ -804,10 +804,17 @@ async function persistRescrapeResult({ domain, result, io = null }) {
   // LEO-141 — the fingerprints the NEXT crawl strips, and the Pass-1 selector
   // cache. Written on every rescrape, including one where nothing changed: the
   // tally is over every page the crawl read, not only the changed ones.
+  // LEO-178 — except the fingerprints of a crawl that formed no verdict, which
+  // chromeUpdate holds; this call site stays unconditional and the page count is
+  // still written, so the held cache is visible rather than silent.
   const chromeSet = chromeUpdate(result);
   if (Object.keys(chromeSet).length > 0) {
     await Entity.updateOne({ domain }, { $set: chromeSet });
-    debug('light', `${domain}: site-chrome cache written — source: ${(result.siteChrome?.fingerprints || []).length} fingerprint(s) over ${result.siteChrome?.pageCount || 0} page(s) this crawl`);
+    if (result.siteChrome && !('siteChrome.fingerprints' in chromeSet)) {
+      debug('light', `${domain}: site-chrome fingerprints HELD, page count written — source: this crawl read ${result.siteChrome.pageCount ?? 0} page(s), under the ${MIN_SITE_PAGES}-page floor, so it learned nothing that could overwrite the stored set`);
+    } else {
+      debug('light', `${domain}: site-chrome cache written — source: ${(result.siteChrome?.fingerprints || []).length} fingerprint(s) over ${result.siteChrome?.pageCount || 0} page(s) this crawl`);
+    }
   }
 
   // Outside the block above on purpose: a rescrape where nothing changed takes no

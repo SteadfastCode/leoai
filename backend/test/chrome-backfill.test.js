@@ -62,7 +62,7 @@ stubModule(require.resolve(path.join(srcDir, 'services', 'robots.js')), {
 });
 
 const { rescrapeSite } = require('../src/services/scraper');
-const { fingerprint, chromeStamp, createChromeTracker } = require('../src/services/boilerplate');
+const { fingerprint, chromeStamp, createChromeTracker, chromeUpdate } = require('../src/services/boilerplate');
 
 // --- fixture site -----------------------------------------------------------
 
@@ -97,6 +97,17 @@ const ROUTES = {
 for (const s of CHROMED) ROUTES[`/${s}`] = pageHtml(`Spoke ${s}`, [BODY(s), CHROME], ['/']);
 ROUTES[`/${CLEAN}`] = pageHtml(`Spoke ${CLEAN}`, [BODY(CLEAN)], ['/']);
 
+// A three-page corner of the same host that links only within itself, so a crawl
+// started at /tiny/ ends after three pages — under MIN_SITE_PAGES. That is the
+// LEO-178 case as the crawler actually produces it: a small site, a crawl where
+// honorRobots disallowed most paths, a night where fetches failed, or a rescrape
+// that stopped early. It carries the same chrome, so the held set has something
+// to strip and the assertions can tell holding from pausing.
+// No trailing slash on the hub: canonicalUrl() normalises one away, and the
+// fixture server answers only the paths it is given.
+const TINY = ['/tiny', '/tiny/a', '/tiny/b'];
+for (const p of TINY) ROUTES[p] = pageHtml(`Tiny ${p}`, [BODY(p.slice(1).split('/').join('-')), CHROME], TINY);
+
 const KNOWN = { fingerprints: [fingerprint(CHROME)] };
 
 let server;
@@ -105,6 +116,8 @@ let baseUrl;
 let first;
 let second;
 let third;
+// A fourth crawl, of the three-page corner, with the same set cached (LEO-178).
+let tiny;
 
 /** The ScrapedPage rows persistRescrapeResult would hold after a crawl. */
 function rowsAfter(previous, result) {
@@ -146,6 +159,9 @@ test.before(async () => {
 
   // Crawl 3 — same set, same content, stamps now current.
   third = await rescrapeSite(baseUrl, rows2, { crawlSettings: {}, siteChrome: KNOWN });
+
+  // Crawl 4 — the same cached set, but only three pages reachable (LEO-178).
+  tiny = await rescrapeSite(`${baseUrl}${TINY[0]}`, [], { crawlSettings: {}, siteChrome: KNOWN });
 });
 
 test.after(async () => {
@@ -215,6 +231,30 @@ test('crawl 3 re-embeds nothing — the backfill happens once, not nightly', () 
     'with every stamp current and no content change there is nothing to re-chunk');
   assert.equal(third.embeddedChunks.length, 0, 'so no page chunk is rewritten');
   assert.equal(third.thinGroupUrls.length, 0, 'and no thin group is rebuilt');
+});
+
+// --- a crawl too short to form a verdict (LEO-178) ---------------------------
+
+test('a crawl under the page floor reports no verdict, and holds the cached set', () => {
+  assert.equal(tiny.siteChrome.pageCount, TINY.length,
+    'the three-page corner must be the whole crawl, or the floor is not what is being tested');
+  assert.equal(tiny.siteChrome.learned, false, 'under MIN_SITE_PAGES the pass never engaged');
+  assert.equal(tiny.siteChrome.fingerprints, null, 'so it has no fingerprints to offer, empty or otherwise');
+
+  const set = chromeUpdate({ siteChrome: tiny.siteChrome });
+  assert.ok(!('siteChrome.fingerprints' in set),
+    'the Entity write must leave the learned set alone — wiping it embeds the chrome a second time');
+  assert.equal(set['siteChrome.pageCount'], TINY.length, 'while still recording what this crawl read');
+});
+
+test('the held set is still doing its job during that crawl', () => {
+  // Holding is not pausing. The crawl strips with the cached set as usual, so the
+  // corpus does not gain a second copy of the chrome on the way through.
+  const leaked = pageChunks(tiny).filter((c) => c.content.includes('protected by reCAPTCHA'));
+  assert.deepEqual(leaked.map((c) => c.url), [], 'the cached set is what keepPara strips with');
+  assert.ok(pageChunks(tiny).length > 0, 'and the three pages are still chunked');
+  assert.deepEqual(tiny.siteWideChunks || [], [],
+    "no verdict means no 'Site-wide info' chunk either — scrapePersist leaves the stored copy standing");
 });
 
 // --- chromeStamp itself -----------------------------------------------------

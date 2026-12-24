@@ -19,6 +19,7 @@ const ScrapedPage = require('../src/models/ScrapedPage');
 const ScrapeSnapshot = require('../src/models/ScrapeSnapshot');
 const ArchivedChunk = require('../src/models/ArchivedChunk');
 const { persistRescrapeResult } = require('../src/services/scrapePersist');
+const { createChromeTracker, fingerprint, MIN_SITE_PAGES } = require('../src/services/boilerplate');
 
 const DOMAIN = 'scratch.leo-nightly.test';
 const PAGE = `https://${DOMAIN}/about`;
@@ -1157,4 +1158,79 @@ test('a run whose only changed pages all failed to embed keeps their chunks and 
   const page = await ScrapedPage.findOne({ domain: DOMAIN, url: PAGE }).lean();
   assert.equal(page.contentHash, 'old', 'and the hash must NOT advance, so the next run retries');
   assert.equal(page.chunkCount, before.chunkCount, 'nor may the count be written back as zero');
+});
+
+// --- the learned site-chrome cache (LEO-141/178) -----------------------------
+
+// Blocks a previous, full crawl of this site learned to strip.
+const FOOTER = 'Scratch Bakery · 123 Lititz Pike, Lancaster, PA 17601 · (717) 555-0142 · Mon - Sat 7 am - 2 pm';
+const RECAPTCHA = 'This site is protected by reCAPTCHA and the Google Privacy Policy and Terms of Service apply.';
+
+// That verdict as it sits on the entity, with a page count and a date from the
+// crawl that reached it.
+const LEARNED = {
+  'siteChrome.fingerprints': [fingerprint(FOOTER), fingerprint(RECAPTCHA)],
+  'siteChrome.blocks': [FOOTER, RECAPTCHA],
+  'siteChrome.pageCount': 34,
+  'siteChrome.at': new Date('2026-12-01T00:00:00.000Z'),
+};
+
+/**
+ * The `siteChrome` report a crawl of `n` pages hands this module — built by the
+ * REAL tracker rather than written out by hand, because the shape of an
+ * under-floor report is exactly what LEO-178 changed, and a literal would be
+ * asserting against itself. No page here repeats a block, so the only thing
+ * separating the two cases is how many pages were read.
+ */
+function crawlOf(n) {
+  const chrome = createChromeTracker({ known: LEARNED['siteChrome.fingerprints'], baseUrl: `https://${DOMAIN}` });
+  chrome.note(Array.from({ length: n }, (_v, i) => ({
+    url: `https://${DOMAIN}/p${i}`,
+    text: `[H1] Page ${i}\n\nBody copy that belongs to page ${i} of this site and to no other page of it.`,
+  })));
+  return chrome.report();
+}
+
+test('a crawl under the site-page floor does not clear the stored chrome fingerprints', async () => {
+  await seed();
+  await Entity.updateOne({ domain: DOMAIN }, { $set: LEARNED });
+
+  // Four pages read — a small site, a crawl where honorRobots disallowed most
+  // paths, a night where fetches failed, a rescrape that stopped early. The
+  // site-wide pass never engaged, so this crawl has no verdict to offer.
+  // Writing its empty set would leave the preserved 'Site-wide info' chunk
+  // standing (it is guarded by siteWideChunks.length > 0) with nothing
+  // stripping the same text from the pages — the site's chrome embedded twice.
+  const siteChrome = crawlOf(MIN_SITE_PAGES - 1);
+  assert.equal(siteChrome.pageCount, MIN_SITE_PAGES - 1, 'precondition: an under-floor crawl');
+
+  await persistRescrapeResult({ domain: DOMAIN, result: { ...RESULT, siteChrome } });
+
+  const stored = (await Entity.findOne({ domain: DOMAIN }).lean()).siteChrome;
+  assert.deepEqual(stored.fingerprints, LEARNED['siteChrome.fingerprints'],
+    'a short crawl is not evidence that the learned set is wrong');
+  assert.deepEqual(stored.blocks, LEARNED['siteChrome.blocks'], 'nor are the blocks behind it');
+  assert.equal(stored.at.toISOString(), LEARNED['siteChrome.at'].toISOString(),
+    'and `at` still says when the set was actually learned');
+  assert.equal(stored.pageCount, MIN_SITE_PAGES - 1,
+    "but the page count is this crawl's, or a held cache cannot be told from a confirmed one");
+});
+
+test('a crawl that reached the floor and found nothing does clear it', async () => {
+  await seed();
+  await Entity.updateOne({ domain: DOMAIN }, { $set: LEARNED });
+
+  // Enough of the site read to say something, and what it says is that nothing
+  // repeats any more: a site that redesigned or dropped its footer must not be
+  // stuck with the old set.
+  const siteChrome = crawlOf(MIN_SITE_PAGES);
+  assert.deepEqual(siteChrome.fingerprints, [], 'precondition: a verdict, and an empty one');
+
+  await persistRescrapeResult({ domain: DOMAIN, result: { ...RESULT, siteChrome } });
+
+  const stored = (await Entity.findOne({ domain: DOMAIN }).lean()).siteChrome;
+  assert.deepEqual(stored.fingerprints, [], 'the stored set is replaced in full');
+  assert.deepEqual(stored.blocks, []);
+  assert.equal(stored.pageCount, MIN_SITE_PAGES);
+  assert.ok(stored.at > LEARNED['siteChrome.at'], 'this crawl learned it, so it is stamped now');
 });
