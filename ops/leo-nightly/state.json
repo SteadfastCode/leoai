@@ -76,7 +76,7 @@
     "LEO-176": {
       "order": 5,
       "title": "A linked brochure is never re-read unless the page linking to it changed, so its dates and prices go stale forever",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-176",

@@ -141,49 +141,6 @@ This section has no gate of its own, which is the only honest place to put it ba
 It sits above "## Block L — Backlog upkeep" on purpose: returned work should go before the
 standing audit, which is last so it runs only when nothing else is claimable.
 
-- [x] **(LEO-176) A linked brochure is never re-read unless the page linking to it changed, so its dates and prices go stale forever**
-  `CLAUDE.md`'s own ingest rule says "**Exception: PDFs must always be re-fetched** (same URL, changed content is
-  undetectable by hash alone)". The one-hop linked-document path (LEO-144) breaks that rule in the one place it
-  matters most. `backend/src/services/scraper.js:1107` is `const docKnown = hashChanged ? null : storedHashMap`, and
-  `backend/src/services/linkedDocs.js:219` skips any document already in `known` — so on a weekly refresh a brochure
-  is re-read only when the HTML of the page that links to it changed. The motivating case is in that module's own
-  header: campcalvary.com/camps/mr/ states the Men's Retreat dates and prices only in a Drive brochure. An owner who
-  replaces the brochure in place — same Drive file id, same `.pdf` URL, new dates, new prices — changes nothing on
-  the linking page, so Leo keeps answering from last year's document indefinitely. Nothing else rescues it: the
-  staleness escape hatch (`staleUrlKeys`, `scraper.js:1049-1051`, `services/staleness.js`) is built from
-  `crawlSettings.staleDays`, defaults to 0 = disabled, and is consulted for pages only — `docKnown` reads neither it
-  nor `isPriority` nor `chromeStale`. Same-domain PDFs are fine and are not this item: they are ordinary pages, so
-  `fetchPage` re-reads them every rescrape and the hash comparison does its job. Only the off-domain hop skips.
-  A re-fetch is cheap by construction, which is why the fix is this small: a document whose text hashes to the
-  stored hash is fetched and then NOT re-embedded (`linkedDocs.js:393-403`), the hop is capped at
-  `MAX_DOCS_PER_CRAWL = 20` documents and `MAX_DOC_BYTES` each (`linkedDocs.js:74`), and every fetch is already
-  contained so a failure costs that document's chunks and nothing else.
-  Build: give documents their own re-read interval instead of inheriting the linking page's hash verdict. Add
-  `DOC_REREAD_DAYS = 7` to `linkedDocs.js` (one weekly refresh) and an optional `stale` Set parameter to
-  `noteDocLinks` that overrides the `known` skip at line 219, so a stored document last scraped longer ago than that
-  is re-read even when its linking page is byte-identical. `docKey` is `urlKey` (`linkedDocs.js:94`), the same
-  keying `storedHashMap` and `staleUrlKeys` use, so the caller builds the set with the existing
-  `isStale(p.lastScrapedAt, DOC_REREAD_DAYS, now)` over `storedPages` — no new date arithmetic. Then close the loop
-  so this does not become a nightly re-fetch: `embedLinkedDocs` must report the documents it fetched and found
-  unchanged (today they return in neither `chunks` nor `pages`, by the comment at `linkedDocs.js:396-400`), and
-  `rescrapeSite` folds them into its own `unchangedUrls`, which `scrapePersist.js:817` already uses to bump
-  `ScrapedPage.lastScrapedAt`. Without that, every night past the interval re-fetches every document forever.
-  Tiered logging: `LINKED_DOCS_LOG_LEVEL` already exists — at light tier the re-read line must name WHY it was
-  re-read (stale by N days) rather than just that it happened, so a surprise fetch is diagnosable from the log.
-  Files: `backend/src/services/linkedDocs.js`, `backend/src/services/scraper.js` (**restricted — ≤30 changed lines;
-  about 6, nowhere near the quota block, the handoff atomic test-and-set or `conversation.save()`**),
-  `backend/test/linked-docs.test.js`.
-  *Verify:* `node --test` on `noteDocLinks` with no DB — a stored document whose key is in `stale` is noted, the same
-  document with an empty `stale` set is skipped exactly as today, a `stale` set of `null`/`undefined` leaves today's
-  behaviour byte-identical, and the per-crawl cap and the `seen` accounting (LEO-161) still run before the stale
-  branch; plus `embedLinkedDocs` reporting an unchanged fetched document in its result without adding it to `chunks`
-  or `pages`. Confirm the stale assertion goes red against unmodified `main`. The existing
-  `backend/test/linked-docs.test.js` and `backend/test/page-retire.test.js` must stay green — retirement reads the
-  document URLs as evidence of reach, and this changes which list they appear in. `cd backend && yarn verify && yarn test`.
-  Out of scope: same-domain PDFs (already re-fetched every rescrape); raising `MAX_DOCS_PER_CRAWL` or any byte cap;
-  the Drive revision API or any HEAD/ETag conditional request; making `DOC_REREAD_DAYS` a per-entity setting;
-  `scrapeSite` (a full or force scrape already fetches every document it finds); and `services/embeddings.js`
-  (denylisted), so nothing about how the re-embed itself works.
 
 - [ ] **(LEO-177) `robots.txt` group matching is a substring search over the whole user-agent string, including its URL**
   `backend/src/services/robots.js:77` picks the group whose agent token is longest among those satisfying
@@ -963,6 +920,49 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-176) A linked brochure is never re-read unless the page linking to it changed, so its dates and prices go stale forever** (routine 2026-12-24, e634206)
+  `CLAUDE.md`'s own ingest rule says "**Exception: PDFs must always be re-fetched** (same URL, changed content is
+  undetectable by hash alone)". The one-hop linked-document path (LEO-144) breaks that rule in the one place it
+  matters most. `backend/src/services/scraper.js:1107` is `const docKnown = hashChanged ? null : storedHashMap`, and
+  `backend/src/services/linkedDocs.js:219` skips any document already in `known` — so on a weekly refresh a brochure
+  is re-read only when the HTML of the page that links to it changed. The motivating case is in that module's own
+  header: campcalvary.com/camps/mr/ states the Men's Retreat dates and prices only in a Drive brochure. An owner who
+  replaces the brochure in place — same Drive file id, same `.pdf` URL, new dates, new prices — changes nothing on
+  the linking page, so Leo keeps answering from last year's document indefinitely. Nothing else rescues it: the
+  staleness escape hatch (`staleUrlKeys`, `scraper.js:1049-1051`, `services/staleness.js`) is built from
+  `crawlSettings.staleDays`, defaults to 0 = disabled, and is consulted for pages only — `docKnown` reads neither it
+  nor `isPriority` nor `chromeStale`. Same-domain PDFs are fine and are not this item: they are ordinary pages, so
+  `fetchPage` re-reads them every rescrape and the hash comparison does its job. Only the off-domain hop skips.
+  A re-fetch is cheap by construction, which is why the fix is this small: a document whose text hashes to the
+  stored hash is fetched and then NOT re-embedded (`linkedDocs.js:393-403`), the hop is capped at
+  `MAX_DOCS_PER_CRAWL = 20` documents and `MAX_DOC_BYTES` each (`linkedDocs.js:74`), and every fetch is already
+  contained so a failure costs that document's chunks and nothing else.
+  Build: give documents their own re-read interval instead of inheriting the linking page's hash verdict. Add
+  `DOC_REREAD_DAYS = 7` to `linkedDocs.js` (one weekly refresh) and an optional `stale` Set parameter to
+  `noteDocLinks` that overrides the `known` skip at line 219, so a stored document last scraped longer ago than that
+  is re-read even when its linking page is byte-identical. `docKey` is `urlKey` (`linkedDocs.js:94`), the same
+  keying `storedHashMap` and `staleUrlKeys` use, so the caller builds the set with the existing
+  `isStale(p.lastScrapedAt, DOC_REREAD_DAYS, now)` over `storedPages` — no new date arithmetic. Then close the loop
+  so this does not become a nightly re-fetch: `embedLinkedDocs` must report the documents it fetched and found
+  unchanged (today they return in neither `chunks` nor `pages`, by the comment at `linkedDocs.js:396-400`), and
+  `rescrapeSite` folds them into its own `unchangedUrls`, which `scrapePersist.js:817` already uses to bump
+  `ScrapedPage.lastScrapedAt`. Without that, every night past the interval re-fetches every document forever.
+  Tiered logging: `LINKED_DOCS_LOG_LEVEL` already exists — at light tier the re-read line must name WHY it was
+  re-read (stale by N days) rather than just that it happened, so a surprise fetch is diagnosable from the log.
+  Files: `backend/src/services/linkedDocs.js`, `backend/src/services/scraper.js` (**restricted — ≤30 changed lines;
+  about 6, nowhere near the quota block, the handoff atomic test-and-set or `conversation.save()`**),
+  `backend/test/linked-docs.test.js`.
+  *Verify:* `node --test` on `noteDocLinks` with no DB — a stored document whose key is in `stale` is noted, the same
+  document with an empty `stale` set is skipped exactly as today, a `stale` set of `null`/`undefined` leaves today's
+  behaviour byte-identical, and the per-crawl cap and the `seen` accounting (LEO-161) still run before the stale
+  branch; plus `embedLinkedDocs` reporting an unchanged fetched document in its result without adding it to `chunks`
+  or `pages`. Confirm the stale assertion goes red against unmodified `main`. The existing
+  `backend/test/linked-docs.test.js` and `backend/test/page-retire.test.js` must stay green — retirement reads the
+  document URLs as evidence of reach, and this changes which list they appear in. `cd backend && yarn verify && yarn test`.
+  Out of scope: same-domain PDFs (already re-fetched every rescrape); raising `MAX_DOCS_PER_CRAWL` or any byte cap;
+  the Drive revision API or any HEAD/ETag conditional request; making `DOC_REREAD_DAYS` a per-entity setting;
+  `scrapeSite` (a full or force scrape already fetches every document it finds); and `services/embeddings.js`
+  (denylisted), so nothing about how the re-embed itself works.
 - [x] **(LEO-175) Backlog audit: file new candidates under Proposed** [not-before: 2026-12-22] (routine 2026-12-22, 9fac98b)
   A standing upkeep item, last on purpose: it runs only when nothing above it is claimable.
   For this item ONLY, `docs/wishlist.md`, `CLAUDE.md` "Known Issues" and "Alpha Roadmap", `docs/pricing-strategy.md`,
