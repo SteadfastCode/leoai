@@ -76,7 +76,7 @@
     "LEO-178": {
       "order": 5,
       "title": "One short crawl wipes the site-chrome cache, and the stripped boilerplate comes back on top of the copy that replaced it",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-178",

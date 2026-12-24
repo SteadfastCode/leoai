@@ -143,41 +143,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [x] **(LEO-178) One short crawl wipes the site-chrome cache, and the stripped boilerplate comes back on top of the copy that replaced it**
-  `boilerplate.report()` returns `fingerprints: kept.map(…)` (`backend/src/services/boilerplate.js:441`), and `kept`
-  derives from `detected()`, which returns `[]` whenever `pageCount < MIN_SITE_PAGES` (line 393, `MIN_SITE_PAGES = 5`
-  at line 133). `chromeUpdate` then writes whatever array it is handed — `if (siteChrome && Array.isArray(
-  siteChrome.fingerprints)) set['siteChrome.fingerprints'] = siteChrome.fingerprints` (lines 550-553) — and
-  `scrapePersist.js:807-811` calls it unconditionally on every rescrape. So any crawl that reads fewer than five
-  pages sets the entity's learned fingerprints to `[]`: a small site, a crawl where `honorRobots` disallowed most
-  paths, a night where fetches failed, or a rescrape that stopped early.
-  The damage is not just "the strip pauses". `scrapePersist.js:789-801` guards the preserved copy with
-  `if (siteWideChunks.length > 0)`, so the 'Site-wide info' chunk at `origin + '/#site-wide'` SURVIVES the wipe.
-  The next crawl then has no fingerprints to strip with, so every page's chunks carry the nav, footer and hours
-  blocks again — while the preserved copy of exactly that text is still sitting in the corpus. The site's chrome is
-  now embedded twice over, which is the duplication the whole LEO-141 pass exists to remove, and retrieval starts
-  returning the footer for questions the page body answers. It self-heals only when a crawl next reaches five pages,
-  and each boundary crossing re-embeds every page in the site through `chromeStale` (LEO-169).
-  Build: make an EMPTY result mean "this crawl learned nothing", not "there is nothing to learn". `report()` should
-  distinguish the two — a crawl under the page floor, or one where nothing cleared the ratio floor, is not evidence
-  that the previously learned fingerprints are wrong — and `chromeUpdate` should leave `siteChrome.fingerprints`
-  alone in that case rather than writing `[]`, exactly as the `siteWideChunks.length > 0` guard already leaves the
-  preserved copy alone. A crawl that DOES reach the floor and finds a different set still replaces it in full, so a
-  site that redesigns its footer is not stuck with the old one. `siteChrome.pageCount` must keep recording what this
-  crawl actually read, or the next reader cannot tell a held cache from a fresh one. Tiered logging: at light tier
-  one line naming the source of the decision — held, and because of which floor and what page count — never silence.
-  Files: `backend/src/services/boilerplate.js`, `backend/src/services/scrapePersist.js`,
-  `backend/test/boilerplate.test.js`, `backend/test/chrome-backfill.test.js`.
-  *Verify:* `node --test` with fixture pages and no DB — a four-page crawl leaves `chromeUpdate`'s `$set` without a
-  `siteChrome.fingerprints` key while still setting `siteChrome.pageCount`; a five-page crawl that finds blocks
-  writes them; a five-page crawl that finds none replaces a stored set with `[]` (a genuine "the chrome is gone"
-  verdict); and `chromeUpdate({})` / `chromeUpdate()` still return `{}` without throwing. Then `scrape-persist.test.js`
-  asserting the Entity write for an under-floor crawl does not clear a seeded fingerprint list. Confirm the
-  under-floor assertion goes red against unmodified `main`. `cd backend && yarn verify && yarn test`.
-  Out of scope: the value of `MIN_SITE_PAGES`, `MIN_RATIO` or `MIN_PAGES` themselves; the Pass-1 selector cache in
-  the same `$set` (`siteChrome.pass1*`), which has its own cached/fresh handling; the preserved 'Site-wide info'
-  chunk, which is already guarded; re-stripping pages retroactively; and `services/scraper.js` beyond what the
-  reporting change requires.
 
 - [ ] **(LEO-181) A breadcrumb `<title>` makes "Home" the subject line of every chunk on the page**
   `services/chunkShape.js` gives an H1-less page a subject taken from its `<title>` and stamps it into the header of
@@ -890,6 +855,41 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-178) One short crawl wipes the site-chrome cache, and the stripped boilerplate comes back on top of the copy that replaced it** (routine 2026-12-24, bbde13c)
+  `boilerplate.report()` returns `fingerprints: kept.map(…)` (`backend/src/services/boilerplate.js:441`), and `kept`
+  derives from `detected()`, which returns `[]` whenever `pageCount < MIN_SITE_PAGES` (line 393, `MIN_SITE_PAGES = 5`
+  at line 133). `chromeUpdate` then writes whatever array it is handed — `if (siteChrome && Array.isArray(
+  siteChrome.fingerprints)) set['siteChrome.fingerprints'] = siteChrome.fingerprints` (lines 550-553) — and
+  `scrapePersist.js:807-811` calls it unconditionally on every rescrape. So any crawl that reads fewer than five
+  pages sets the entity's learned fingerprints to `[]`: a small site, a crawl where `honorRobots` disallowed most
+  paths, a night where fetches failed, or a rescrape that stopped early.
+  The damage is not just "the strip pauses". `scrapePersist.js:789-801` guards the preserved copy with
+  `if (siteWideChunks.length > 0)`, so the 'Site-wide info' chunk at `origin + '/#site-wide'` SURVIVES the wipe.
+  The next crawl then has no fingerprints to strip with, so every page's chunks carry the nav, footer and hours
+  blocks again — while the preserved copy of exactly that text is still sitting in the corpus. The site's chrome is
+  now embedded twice over, which is the duplication the whole LEO-141 pass exists to remove, and retrieval starts
+  returning the footer for questions the page body answers. It self-heals only when a crawl next reaches five pages,
+  and each boundary crossing re-embeds every page in the site through `chromeStale` (LEO-169).
+  Build: make an EMPTY result mean "this crawl learned nothing", not "there is nothing to learn". `report()` should
+  distinguish the two — a crawl under the page floor, or one where nothing cleared the ratio floor, is not evidence
+  that the previously learned fingerprints are wrong — and `chromeUpdate` should leave `siteChrome.fingerprints`
+  alone in that case rather than writing `[]`, exactly as the `siteWideChunks.length > 0` guard already leaves the
+  preserved copy alone. A crawl that DOES reach the floor and finds a different set still replaces it in full, so a
+  site that redesigns its footer is not stuck with the old one. `siteChrome.pageCount` must keep recording what this
+  crawl actually read, or the next reader cannot tell a held cache from a fresh one. Tiered logging: at light tier
+  one line naming the source of the decision — held, and because of which floor and what page count — never silence.
+  Files: `backend/src/services/boilerplate.js`, `backend/src/services/scrapePersist.js`,
+  `backend/test/boilerplate.test.js`, `backend/test/chrome-backfill.test.js`.
+  *Verify:* `node --test` with fixture pages and no DB — a four-page crawl leaves `chromeUpdate`'s `$set` without a
+  `siteChrome.fingerprints` key while still setting `siteChrome.pageCount`; a five-page crawl that finds blocks
+  writes them; a five-page crawl that finds none replaces a stored set with `[]` (a genuine "the chrome is gone"
+  verdict); and `chromeUpdate({})` / `chromeUpdate()` still return `{}` without throwing. Then `scrape-persist.test.js`
+  asserting the Entity write for an under-floor crawl does not clear a seeded fingerprint list. Confirm the
+  under-floor assertion goes red against unmodified `main`. `cd backend && yarn verify && yarn test`.
+  Out of scope: the value of `MIN_SITE_PAGES`, `MIN_RATIO` or `MIN_PAGES` themselves; the Pass-1 selector cache in
+  the same `$set` (`siteChrome.pass1*`), which has its own cached/fresh handling; the preserved 'Site-wide info'
+  chunk, which is already guarded; re-stripping pages retroactively; and `services/scraper.js` beyond what the
+  reporting change requires.
 - [x] **(LEO-177) `robots.txt` group matching is a substring search over the whole user-agent string, including its URL** (routine 2026-12-24, 1ef5c6c)
   `backend/src/services/robots.js:77` picks the group whose agent token is longest among those satisfying
   `uaLower.includes(agent)`, and the string it searches is the entire user agent — `LEO_USER_AGENT` is
