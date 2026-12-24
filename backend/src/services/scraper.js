@@ -11,7 +11,7 @@ const { tryEmbed } = require('./embedGuard');
 const { classifyFetchFailure, noteEmptyAfterRender } = require('./fetchFailure');
 const { toParagraphs, isScheduleLine } = require('./scheduleLines');
 const { LEO_USER_AGENT, shouldSkipUrl } = require('./robots');
-const { noteDocLinks, embedLinkedDocs } = require('./linkedDocs');
+const { noteDocLinks, embedLinkedDocs, DOC_REREAD_DAYS } = require('./linkedDocs');
 const { stripConsentNodes, stripConsentInPage, isConsentParagraph } = require('./consentStrip');
 const { crawlableUrl, dropNearEmptyChunks } = require('./crawlFilter');
 const { createChromeTracker, isBoilerplate, cachedStructure } = require('./boilerplate'); // LEO-141
@@ -1049,6 +1049,12 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
   const staleUrlKeys = new Set(
     storedPages.filter(p => isStale(p.lastScrapedAt, cs.staleDays, staleNow)).map(p => urlKey(p.url))
   );
+  // Stored documents due their own weekly re-read (LEO-176) — a brochure replaced
+  // in place changes nothing on the page linking to it, so docKnown's page-hash
+  // verdict alone keeps last year's dates and prices for ever. Same keying.
+  const docStaleKeys = new Set(
+    storedPages.filter(p => isStale(p.lastScrapedAt, DOC_REREAD_DAYS, staleNow)).map(p => urlKey(p.url))
+  );
   const visited = new Set();
   const queue = [baseUrl];
   const allPageData = []; // all fetched pages (text available for thin grouping)
@@ -1132,7 +1138,7 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
             });
           }
 
-          noteDocLinks(links, url, baseDomain, docLinks, docKnown, docSeen);
+          noteDocLinks(links, url, baseDomain, docLinks, docKnown, docSeen, docStaleKeys);
           for (const link of links) {
             try {
               const resolved = canonicalUrl(crawlableUrl(new URL(link, url).href), canonOrigin);
@@ -1202,9 +1208,10 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
     thinGroupChunks = result.chunks;
   }
 
-  // One hop to the documents the crawl's pages linked (LEO-144). Already-stored
-  // documents were never noted unless their linking page changed; of those, one
-  // whose text still hashes to the stored hash is not re-embedded.
+  // One hop to the documents the crawl's pages linked (LEO-144). An already-stored
+  // document is noted when its linking page changed OR it is past its own re-read
+  // interval (LEO-176); either way, one whose text still hashes to the stored hash
+  // is not re-embedded — it comes back in docResult.unchanged instead.
   const docResult = await embedLinkedDocs(docLinks, { chunkText, cs, known: storedHashMap });
   const siteWideChunks = await tryEmbed(() => chrome.siteWideChunks(embedTexts), [], skippedUrls, []); // LEO-141/167
 
@@ -1220,7 +1227,10 @@ async function rescrapeSite(baseUrl, storedPages, opts = {}) {
     puppeteer: puppeteerSummary(browser, domain || baseUrl),
     changedUrls:    [...changedPages.map(p => p.url), ...docResult.pages.map(p => p.url)],
     thinGroupUrls,
-    unchangedUrls,
+    // Documents fetched and found unchanged join the unchanged pages (LEO-176):
+    // scrapePersist bumps lastScrapedAt from this list, which is what keeps the
+    // weekly document re-read weekly instead of nightly.
+    unchangedUrls: [...unchangedUrls, ...docResult.unchanged],
     // Every document this crawl saw linked, including the ones it deliberately
     // did not re-read: pageRetire's only evidence that they are still live (LEO-161).
     linkedDocUrls: [...docSeen],

@@ -40,6 +40,25 @@
 // what a changed link looks like from here. When a document IS fetched and its
 // text hashes to the stored hash, it is not re-embedded.
 //
+// That page verdict alone is not enough, and a DOCUMENT is the one place in this
+// crawl where it is actively wrong (LEO-176). An owner who replaces a brochure in
+// place — same Drive file id, same .pdf url, same "Download Brochure" anchor —
+// changes nothing whatsoever on the linking page, so a rescrape inherits
+// "unchanged" for ever and Leo keeps answering last year's dates and prices.
+// CLAUDE.md's ingest rule has always said "PDFs must always be re-fetched (same
+// URL, changed content is undetectable by hash alone)"; same-domain PDFs get that
+// because fetchPage re-reads them every rescrape, and only this off-domain hop
+// skipped. So a document carries a re-read interval of its OWN: past
+// DOC_REREAD_DAYS the caller marks it stale and it is re-read whatever the
+// linking page did. A re-fetch is cheap by construction — the per-crawl cap, the
+// byte cap, and no re-embed when the text still hashes the same.
+//
+// The loop closes through `unchanged`: a document fetched and found unchanged is
+// reported there, so the caller can bump its lastScrapedAt and the next re-read
+// is another DOC_REREAD_DAYS away. Without that report the row would keep its old
+// stamp, read as stale again the following night, and the weekly re-read would
+// quietly become a nightly one.
+//
 // A document the crawl deliberately did NOT re-read is still a document the
 // crawl SAW (LEO-161). Every classified document URL therefore goes into the
 // caller's `seen` set — before every skip below it, including the per-crawl cap
@@ -56,7 +75,9 @@
 // Debug tiers — LINKED_DOCS_LOG_LEVEL = off | light | normal | verbose:
 //   off             nothing
 //   light (default) one line per document naming the SOURCE of the decision —
-//                   the page the link was on, and for a skip the reason
+//                   the page the link was on, for a skip the reason, and for a
+//                   re-read of a stored document WHY it was re-read (LEO-176),
+//                   so a surprise fetch is diagnosable from the log alone
 //   normal          adds documents skipped before any fetch (already stored,
 //                   past the per-crawl cap)
 //   verbose         adds every rejected link with the host that rejected it
@@ -74,6 +95,12 @@ const MAX_DOC_BYTES = 10 * 1024 * 1024; // 10 MB — a brochure, not a video
 const MAX_DOCS_PER_CRAWL = 20;
 const MAX_DOC_TEXT_CHARS = 200000; // a 10 MB PDF of scanned prose must not become 300 chunks
 const DOC_TIMEOUT_MS = 15000;      // Drive's export redirect is slower than a page fetch
+// One weekly refresh (LEO-176). The interval the caller measures a stored
+// document's lastScrapedAt against, so a brochure replaced in place is re-read
+// even when the page linking to it is byte-identical. Deliberately not a
+// per-entity setting: the cost is one capped fetch per document per week, and the
+// failure it prevents is a silent one.
+const DOC_REREAD_DAYS = 7;
 
 const TIERS = { off: 0, light: 1, normal: 2, verbose: 3 };
 
@@ -197,9 +224,13 @@ function classifyDocLink(href, pageUrl, baseDomain) {
  * @param {Set|null} seen every document URL this crawl accounted for, fetched or
  *   deliberately not — the crawl's evidence that the document is still linked,
  *   so retirement cannot read a skipped document as a dead page (LEO-161)
+ * @param {Set|null} stale stored keys whose document is due a re-read anyway
+ *   (last read over DOC_REREAD_DAYS ago), keyed exactly as `known` is — it
+ *   overrides the `known` skip and nothing else (LEO-176). null/undefined leaves
+ *   every decision here as it was.
  * @returns {Map} the same `into`, for convenience
  */
-function noteDocLinks(links, pageUrl, baseDomain, into, known = null, seen = null) {
+function noteDocLinks(links, pageUrl, baseDomain, into, known = null, seen = null, stale = null) {
   if (!(into instanceof Map)) return into;
   const account = (docUrl) => { if (seen && typeof seen.add === 'function') seen.add(docUrl); };
   for (const href of Array.isArray(links) ? links : []) {
@@ -216,12 +247,21 @@ function noteDocLinks(links, pageUrl, baseDomain, into, known = null, seen = nul
       debug('normal', `past the per-crawl cap (${MAX_DOCS_PER_CRAWL}) — source: link on ${pageUrl}, ${doc.docUrl} accounted for but not fetched`);
       continue;
     }
-    if (known && typeof known.has === 'function' && known.has(docKey(doc.docUrl))) {
+    // Already stored, and the linking page is unchanged — so the only reason left
+    // to read it is its own age (LEO-176). `stale` is the caller's verdict on
+    // that, keyed the same way; absent, this is the skip it always was.
+    const stored = !!(known && typeof known.has === 'function' && known.has(docKey(doc.docUrl)));
+    const dueAnyway = !!(stale && typeof stale.has === 'function' && stale.has(docKey(doc.docUrl)));
+    if (stored && !dueAnyway) {
       debug('normal', `skipped ${doc.docUrl} — source: already a stored page and ${pageUrl} is unchanged`);
       continue;
     }
     into.set(doc.docUrl, { ...doc, from: pageUrl });
-    debug('light', `found ${doc.kind} document ${doc.docUrl} — source: link on ${pageUrl}`);
+    debug('light', stored
+      // Names the REASON, not just the fact: a document fetched on a night when
+      // nothing about its linking page changed is otherwise a surprise in the log.
+      ? `re-reading ${doc.kind} document ${doc.docUrl} — source: stale, stored copy last read over ${DOC_REREAD_DAYS} day(s) ago (link on ${pageUrl}, unchanged)`
+      : `found ${doc.kind} document ${doc.docUrl} — source: link on ${pageUrl}`);
   }
   return into;
 }
@@ -371,17 +411,23 @@ async function fetchLinkedDoc(doc, deps = {}) {
  *
  * @param {Map} docs as filled by noteDocLinks
  * @param {object} opts `{ chunkText, cs, known, embed, fetch }`
- * @returns {Promise<{chunks: object[], pages: object[]}>} chunks ready to insert
- *   (url = the document, sourceUrls = [document, linking page]), and one
- *   pageData-shaped entry per document that produced chunks.
+ * @returns {Promise<{chunks: object[], pages: object[], unchanged: string[]}>}
+ *   chunks ready to insert (url = the document, sourceUrls = [document, linking
+ *   page]), one pageData-shaped entry per document that produced chunks, and the
+ *   urls of documents that were fetched and still hashed to the stored hash —
+ *   reported so the caller can record that it looked (LEO-176), which is what
+ *   keeps the re-read interval an interval. Reported on every return path,
+ *   including a failed embed of some OTHER document: this document was read and
+ *   found unchanged either way.
  */
 async function embedLinkedDocs(docs, opts = {}) {
   const { chunkText, cs = {}, known = null, embed = embedTexts, fetch = fetchLinkedDoc } = opts;
   const list = docs instanceof Map ? [...docs.values()] : Array.isArray(docs) ? docs : [];
-  if (list.length === 0 || typeof chunkText !== 'function') return { chunks: [], pages: [] };
+  if (list.length === 0 || typeof chunkText !== 'function') return { chunks: [], pages: [], unchanged: [] };
 
   const rawChunks = [];
   const pages = [];
+  const unchanged = []; // fetched, hash matched, not re-embedded (LEO-176)
 
   for (const doc of list) {
     try {
@@ -394,11 +440,15 @@ async function embedLinkedDocs(docs, opts = {}) {
       const hash = hashContent(got.text);
       const priorHash = known && typeof known.get === 'function' ? known.get(docKey(doc.docUrl)) : undefined;
       if (priorHash && priorHash === hash) {
-        // Returns in neither `chunks` nor `pages`, so this document appears in no
-        // result list the crawl hands on. It is reported as reached anyway,
-        // through the `seen` set noteDocLinks filled when it classified the link
-        // (LEO-161) — otherwise retirement would delete it for not changing.
-        debug('light', `unchanged ${doc.docUrl} — source: stored hash matches, not re-embedded`);
+        // In neither `chunks` nor `pages` — nothing about the stored copy changed,
+        // so nothing is re-embedded and no hash is rewritten. It IS in `unchanged`
+        // (LEO-176): the crawl read this document tonight, and the caller records
+        // that against its lastScrapedAt so the next re-read is a week away rather
+        // than tomorrow. Reach is separately evidenced through the `seen` set
+        // noteDocLinks filled when it classified the link (LEO-161) — otherwise
+        // retirement would delete it for not changing.
+        unchanged.push(doc.docUrl);
+        debug('light', `unchanged ${doc.docUrl} — source: stored hash matches, not re-embedded (re-read again in ${DOC_REREAD_DAYS} day(s))`);
         continue;
       }
 
@@ -421,16 +471,16 @@ async function embedLinkedDocs(docs, opts = {}) {
     }
   }
 
-  if (rawChunks.length === 0) return { chunks: [], pages: [] };
+  if (rawChunks.length === 0) return { chunks: [], pages: [], unchanged };
 
   try {
     const embeddings = await embed(rawChunks.map((c) => c.content));
-    return { chunks: rawChunks.map((c, i) => ({ ...c, embedding: embeddings[i] })), pages };
+    return { chunks: rawChunks.map((c, i) => ({ ...c, embedding: embeddings[i] })), pages, unchanged };
   } catch (err) {
     // Contained exactly as tryEmbed contains a page batch: the crawl's own
     // chunks are already stored, and a document is a bonus, never a gate.
     debug('light', `embedding ${rawChunks.length} document chunk(s) failed — ${err.message}, source: ${pages.map((p) => p.url).join(', ')}`);
-    return { chunks: [], pages: [] };
+    return { chunks: [], pages: [], unchanged };
   }
 }
 
@@ -446,4 +496,5 @@ module.exports = {
   MAX_DOC_BYTES,
   MAX_DOCS_PER_CRAWL,
   MAX_DOC_TEXT_CHARS,
+  DOC_REREAD_DAYS,
 };
