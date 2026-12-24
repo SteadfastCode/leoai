@@ -142,36 +142,6 @@ It sits above "## Block L — Backlog upkeep" on purpose: returned work should g
 standing audit, which is last so it runs only when nothing else is claimable.
 
 
-- [x] **(LEO-177) `robots.txt` group matching is a substring search over the whole user-agent string, including its URL**
-  `backend/src/services/robots.js:77` picks the group whose agent token is longest among those satisfying
-  `uaLower.includes(agent)`, and the string it searches is the entire user agent — `LEO_USER_AGENT` is
-  `'LeoAI/1.0 (+https://leo-ai.chat/crawler)'` (line 39). So the crawler answers to group names it has no business
-  answering to: `User-agent: ai` matches (inside "leoai"), and so do `crawler`, `chat`, `http`, `leo-ai`, `1.0` and
-  any other fragment of that URL. RFC 9309 §2.2.1 matches the PRODUCT TOKEN — `LeoAI` — and nothing else.
-  It breaks in both directions, which is why it is worth fixing rather than documenting. Over-obeying: a site with
-  `User-agent: crawler` / `Disallow: /` meaning "generic bots stay out" hands Leo a site-wide disallow, and with
-  `crawlSettings.honorRobots` on the entity's own pages are skipped — an owner who asked Leo to read their site gets
-  an empty knowledge base. Under-obeying: `crawler` is 7 characters and `*` is handled separately, so a group named
-  for someone else also WINS over the wildcard group by the longest-match rule at line 77, meaning a permissive
-  stranger's group can override a site-wide `Disallow: /` that was meant to apply to Leo. Both are a stranger's
-  robots.txt deciding Leo's behaviour by accident of spelling.
-  Build: extract a pure `productToken(ua)` in `robots.js` returning the text before the first `/`, whitespace or `(`,
-  lowercased (`'LeoAI/1.0 (+…)'` → `'leoai'`), and match in `pickGroup` against that token only. A robots agent
-  matches when the product token STARTS WITH it, which is the prefix rule Google's parser implements: `leo` and
-  `leoai` match, `ai`, `crawler`, `chat`, `http` and `leoai-bot` do not. Longest match still wins among the
-  survivors, and the `*` fallback is unchanged. State that prefix choice in a comment so the next reader has no
-  decision to make. Tiered logging: `robots.js` already logs per host — at light tier the line must name WHICH
-  group was matched and on what token, so a surprising disallow is diagnosable without re-fetching the file.
-  Files: `backend/src/services/robots.js`, `backend/test/robots.test.js`.
-  *Verify:* `node --test` on `productToken` and `parseRobots` with fixture bodies and no network — `User-agent: ai`,
-  `User-agent: crawler`, `User-agent: chat` and `User-agent: http` each fall through to the wildcard group;
-  `User-agent: LeoAI` and `User-agent: leo` still match with correct case-insensitivity; `User-agent: leoai-bot`
-  does NOT match; a group named for someone else no longer out-ranks `*` by length; a body with only `*` is
-  unchanged; and `productToken('')`/`productToken(null)` return `''` rather than throwing. Confirm the four
-  fall-through assertions go red against unmodified `main`. `cd backend && yarn verify && yarn test`.
-  Out of scope: `Crawl-delay` handling, path matching and `normalizePath` (unchanged); whether `honorRobots` defaults
-  on (LEO-124 settled the switch, and the default is Daniel's call); fetching or caching robots.txt; sitemap
-  directives; and `services/scraper.js`, which consumes the parsed rules and needs no change.
 
 - [ ] **(LEO-178) One short crawl wipes the site-chrome cache, and the stripped boilerplate comes back on top of the copy that replaced it**
   `boilerplate.report()` returns `fingerprints: kept.map(…)` (`backend/src/services/boilerplate.js:441`), and `kept`
@@ -920,6 +890,36 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-177) `robots.txt` group matching is a substring search over the whole user-agent string, including its URL** (routine 2026-12-24, 1ef5c6c)
+  `backend/src/services/robots.js:77` picks the group whose agent token is longest among those satisfying
+  `uaLower.includes(agent)`, and the string it searches is the entire user agent — `LEO_USER_AGENT` is
+  `'LeoAI/1.0 (+https://leo-ai.chat/crawler)'` (line 39). So the crawler answers to group names it has no business
+  answering to: `User-agent: ai` matches (inside "leoai"), and so do `crawler`, `chat`, `http`, `leo-ai`, `1.0` and
+  any other fragment of that URL. RFC 9309 §2.2.1 matches the PRODUCT TOKEN — `LeoAI` — and nothing else.
+  It breaks in both directions, which is why it is worth fixing rather than documenting. Over-obeying: a site with
+  `User-agent: crawler` / `Disallow: /` meaning "generic bots stay out" hands Leo a site-wide disallow, and with
+  `crawlSettings.honorRobots` on the entity's own pages are skipped — an owner who asked Leo to read their site gets
+  an empty knowledge base. Under-obeying: `crawler` is 7 characters and `*` is handled separately, so a group named
+  for someone else also WINS over the wildcard group by the longest-match rule at line 77, meaning a permissive
+  stranger's group can override a site-wide `Disallow: /` that was meant to apply to Leo. Both are a stranger's
+  robots.txt deciding Leo's behaviour by accident of spelling.
+  Build: extract a pure `productToken(ua)` in `robots.js` returning the text before the first `/`, whitespace or `(`,
+  lowercased (`'LeoAI/1.0 (+…)'` → `'leoai'`), and match in `pickGroup` against that token only. A robots agent
+  matches when the product token STARTS WITH it, which is the prefix rule Google's parser implements: `leo` and
+  `leoai` match, `ai`, `crawler`, `chat`, `http` and `leoai-bot` do not. Longest match still wins among the
+  survivors, and the `*` fallback is unchanged. State that prefix choice in a comment so the next reader has no
+  decision to make. Tiered logging: `robots.js` already logs per host — at light tier the line must name WHICH
+  group was matched and on what token, so a surprising disallow is diagnosable without re-fetching the file.
+  Files: `backend/src/services/robots.js`, `backend/test/robots.test.js`.
+  *Verify:* `node --test` on `productToken` and `parseRobots` with fixture bodies and no network — `User-agent: ai`,
+  `User-agent: crawler`, `User-agent: chat` and `User-agent: http` each fall through to the wildcard group;
+  `User-agent: LeoAI` and `User-agent: leo` still match with correct case-insensitivity; `User-agent: leoai-bot`
+  does NOT match; a group named for someone else no longer out-ranks `*` by length; a body with only `*` is
+  unchanged; and `productToken('')`/`productToken(null)` return `''` rather than throwing. Confirm the four
+  fall-through assertions go red against unmodified `main`. `cd backend && yarn verify && yarn test`.
+  Out of scope: `Crawl-delay` handling, path matching and `normalizePath` (unchanged); whether `honorRobots` defaults
+  on (LEO-124 settled the switch, and the default is Daniel's call); fetching or caching robots.txt; sitemap
+  directives; and `services/scraper.js`, which consumes the parsed rules and needs no change.
 - [x] **(LEO-176) A linked brochure is never re-read unless the page linking to it changed, so its dates and prices go stale forever** (routine 2026-12-24, e634206)
   `CLAUDE.md`'s own ingest rule says "**Exception: PDFs must always be re-fetched** (same URL, changed content is
   undetectable by hash alone)". The one-hop linked-document path (LEO-144) breaks that rule in the one place it

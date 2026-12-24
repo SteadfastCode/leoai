@@ -76,7 +76,7 @@
     "LEO-177": {
       "order": 5,
       "title": "`robots.txt` group matching is a substring search over the whole user-agent string, including its URL",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-177",
