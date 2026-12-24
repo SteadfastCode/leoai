@@ -144,40 +144,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [x] **(LEO-181) A breadcrumb `<title>` makes "Home" the subject line of every chunk on the page**
-  `services/chunkShape.js` gives an H1-less page a subject taken from its `<title>` and stamps it into the header of
-  every chunk on that page (LEO-147). `TITLE_SEP_RE` at line 59 is `/\s+(?:[|–—·•»>]|-)\s+/`, which counts `>` and
-  `»` as page/site separators, and `pageSubjectFromTitle` then takes `kept[0]` — the LEFTMOST part that is not a
-  spelling of the site's own name (lines 100-111). A breadcrumb title is exactly the shape that breaks: `"Home >
-  Camps > Men's Retreat"` splits to `['Home', 'Camps', "Men's Retreat"]`, none of which is a brand spelling, so the
-  subject is `Home`. Every chunk on the retreat page is then headed `[H1] Home`, and the one word that would have
-  made it findable — the subject on the RIGHT of the breadcrumb — is the one word thrown away. The module's own
-  comment at lines 55-58 shows the reasoning was about trailing site names (`'Page – Site'`), and notes that a colon
-  was excluded precisely because `'Camps: Men's Retreat'` names its subject on the right; a breadcrumb is the same
-  argument with a different character, and was missed.
-  This is a retrieval bug, not a cosmetic one: the header text is part of the embedded chunk, so a page whose subject
-  is replaced by "Home" loses the term a visitor would actually ask about, and several breadcrumbed pages on one site
-  all claim the same subject.
-  Build: treat `>` and `»` as BREADCRUMB separators rather than site separators. When the title splits on one of
-  those, the subject is the rightmost non-empty part (the leaf, minus a brand spelling if the site puts its name
-  last), while `|`, `–`, `—`, `·`, `•` and ` - ` keep today's leftmost-non-brand behaviour. A title mixing both —
-  `"Home > Camps > Men's Retreat | Camp Calvary"` — resolves the site separator first and then the breadcrumb, so
-  the subject is `Men's Retreat`. `MAX_SUBJECT_LEN`, the two-character floor and the brand-spelling logic are
-  unchanged. Tiered logging: the module already debugs `title "…" → parts […]` at verbose; at light tier name which
-  rule chose the subject, so a wrong header is traceable to the separator that produced it.
-  Files: `backend/src/services/chunkShape.js`, `backend/test/chunk-shape.test.js`.
-  *Verify:* `node --test` on `pageSubjectFromTitle`, pure and with no DB — `"Home > Camps > Men's Retreat"` →
-  `Men's Retreat`; `"Home » Shop » Bread"` → `Bread`; `"Home > Camps > Men's Retreat | Camp Calvary"` →
-  `Men's Retreat`; `"Men's Retreat – Camp Calvary"` and `"Camp Calvary | Men's Retreat"` keep today's answers;
-  `"Camps: Men's Retreat"` is still untouched by the colon rule; a trailing brand leaf (`"Home > Camp Calvary"`)
-  falls back rather than returning the brand; a title that is only separators returns `null`; and `null`/`''`/a
-  120-plus-character title behave exactly as now. Assert the three breadcrumb cases go red against unmodified `main`.
-  Then `backend/test/chunk-trailing-merge.test.js` and `backend/test/thin-group-floor.test.js` stay green — both
-  consume chunk headers. `cd backend && yarn verify && yarn test`.
-  Out of scope: changing when a page gets a title-derived subject at all (LEO-147 settled that); `[H1]`/`[H2]`
-  marker handling; `brandSpellings` and the hostname-label heuristic; `services/scraper.js` and
-  `services/rag.js` (restricted), which consume the header and need no change; re-chunking existing pages, which a
-  force rescrape does; and the `questions.json` fixture set.
 
 ## Proposed
 
@@ -855,6 +821,40 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-181) A breadcrumb `<title>` makes "Home" the subject line of every chunk on the page** (routine 2026-12-24, 769f504)
+  `services/chunkShape.js` gives an H1-less page a subject taken from its `<title>` and stamps it into the header of
+  every chunk on that page (LEO-147). `TITLE_SEP_RE` at line 59 is `/\s+(?:[|–—·•»>]|-)\s+/`, which counts `>` and
+  `»` as page/site separators, and `pageSubjectFromTitle` then takes `kept[0]` — the LEFTMOST part that is not a
+  spelling of the site's own name (lines 100-111). A breadcrumb title is exactly the shape that breaks: `"Home >
+  Camps > Men's Retreat"` splits to `['Home', 'Camps', "Men's Retreat"]`, none of which is a brand spelling, so the
+  subject is `Home`. Every chunk on the retreat page is then headed `[H1] Home`, and the one word that would have
+  made it findable — the subject on the RIGHT of the breadcrumb — is the one word thrown away. The module's own
+  comment at lines 55-58 shows the reasoning was about trailing site names (`'Page – Site'`), and notes that a colon
+  was excluded precisely because `'Camps: Men's Retreat'` names its subject on the right; a breadcrumb is the same
+  argument with a different character, and was missed.
+  This is a retrieval bug, not a cosmetic one: the header text is part of the embedded chunk, so a page whose subject
+  is replaced by "Home" loses the term a visitor would actually ask about, and several breadcrumbed pages on one site
+  all claim the same subject.
+  Build: treat `>` and `»` as BREADCRUMB separators rather than site separators. When the title splits on one of
+  those, the subject is the rightmost non-empty part (the leaf, minus a brand spelling if the site puts its name
+  last), while `|`, `–`, `—`, `·`, `•` and ` - ` keep today's leftmost-non-brand behaviour. A title mixing both —
+  `"Home > Camps > Men's Retreat | Camp Calvary"` — resolves the site separator first and then the breadcrumb, so
+  the subject is `Men's Retreat`. `MAX_SUBJECT_LEN`, the two-character floor and the brand-spelling logic are
+  unchanged. Tiered logging: the module already debugs `title "…" → parts […]` at verbose; at light tier name which
+  rule chose the subject, so a wrong header is traceable to the separator that produced it.
+  Files: `backend/src/services/chunkShape.js`, `backend/test/chunk-shape.test.js`.
+  *Verify:* `node --test` on `pageSubjectFromTitle`, pure and with no DB — `"Home > Camps > Men's Retreat"` →
+  `Men's Retreat`; `"Home » Shop » Bread"` → `Bread`; `"Home > Camps > Men's Retreat | Camp Calvary"` →
+  `Men's Retreat`; `"Men's Retreat – Camp Calvary"` and `"Camp Calvary | Men's Retreat"` keep today's answers;
+  `"Camps: Men's Retreat"` is still untouched by the colon rule; a trailing brand leaf (`"Home > Camp Calvary"`)
+  falls back rather than returning the brand; a title that is only separators returns `null`; and `null`/`''`/a
+  120-plus-character title behave exactly as now. Assert the three breadcrumb cases go red against unmodified `main`.
+  Then `backend/test/chunk-trailing-merge.test.js` and `backend/test/thin-group-floor.test.js` stay green — both
+  consume chunk headers. `cd backend && yarn verify && yarn test`.
+  Out of scope: changing when a page gets a title-derived subject at all (LEO-147 settled that); `[H1]`/`[H2]`
+  marker handling; `brandSpellings` and the hostname-label heuristic; `services/scraper.js` and
+  `services/rag.js` (restricted), which consume the header and need no change; re-chunking existing pages, which a
+  force rescrape does; and the `questions.json` fixture set.
 - [x] **(LEO-178) One short crawl wipes the site-chrome cache, and the stripped boilerplate comes back on top of the copy that replaced it** (routine 2026-12-24, bbde13c)
   `boilerplate.report()` returns `fingerprints: kept.map(…)` (`backend/src/services/boilerplate.js:441`), and `kept`
   derives from `detected()`, which returns `[]` whenever `pageCount < MIN_SITE_PAGES` (line 393, `MIN_SITE_PAGES = 5`
