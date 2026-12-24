@@ -142,7 +142,7 @@ It sits above "## Block L — Backlog upkeep" on purpose: returned work should g
 standing audit, which is last so it runs only when nothing else is claimable.
 
 
-- [ ] **(LEO-177) `robots.txt` group matching is a substring search over the whole user-agent string, including its URL**
+- [x] **(LEO-177) `robots.txt` group matching is a substring search over the whole user-agent string, including its URL**
   `backend/src/services/robots.js:77` picks the group whose agent token is longest among those satisfying
   `uaLower.includes(agent)`, and the string it searches is the entire user agent — `LEO_USER_AGENT` is
   `'LeoAI/1.0 (+https://leo-ai.chat/crawler)'` (line 39). So the crawler answers to group names it has no business
