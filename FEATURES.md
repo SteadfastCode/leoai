@@ -144,7 +144,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [ ] **(LEO-181) A breadcrumb `<title>` makes "Home" the subject line of every chunk on the page**
+- [x] **(LEO-181) A breadcrumb `<title>` makes "Home" the subject line of every chunk on the page**
   `services/chunkShape.js` gives an H1-less page a subject taken from its `<title>` and stamps it into the header of
   every chunk on that page (LEO-147). `TITLE_SEP_RE` at line 59 is `/\s+(?:[|–—·•»>]|-)\s+/`, which counts `>` and
   `»` as page/site separators, and `pageSubjectFromTitle` then takes `kept[0]` — the LEFTMOST part that is not a
