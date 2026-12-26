@@ -775,3 +775,4 @@
 {"event":"ack","items":["LEO-177"],"by":"daniel","source":"bridge","atUtc":"2026-12-26T04:58:08.030Z"}
 {"event":"ack","items":["LEO-178"],"by":"daniel","source":"bridge","atUtc":"2026-12-26T04:58:08.030Z"}
 {"event":"ack","items":["LEO-181"],"by":"daniel","source":"bridge","atUtc":"2026-12-26T04:58:08.030Z"}
+{"event":"note","text":"bridge queue.settle: LEO-130 closed as done by Daniel","source":"bridge","command":"queue.settle","item":"LEO-130","as":"done","atUtc":"2026-12-26T05:45:40.757Z"}

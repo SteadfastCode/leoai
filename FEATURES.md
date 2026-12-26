@@ -803,14 +803,6 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Blocked Items
 
-- [ ] **(LEO-130) Both retry tests only pass because they stay inside the same cron hour while claiming otherwise:…** — blocked: already-done: LEO-129 (fecfaf9, PR #138) fixed both named retry tests; both now use MONDAY_13 + HOUR. 60/60 pass.
-  Found by the grader of LEO-100 (medium, backend/test/weekly-digest.test.js:785). Both retry
-  tests only pass because they stay inside the same cron hour while claiming otherwise: line 785
-  is commented "An hourly tick an hour later" but uses MONDAY_13 + 60 * 1000 (one minute), and the
-  never-sent test at 791 asserts weeklyDigestDue(...) === true at MONDAY_13 + 60 * 1000 with the
-  comment "the first-run arm, not the gap guard, is what the retry meets" — with a real hourly
-  offset (MONDAY_13 + HOUR) the first returns 0 sends and the second returns false, so neither
-  test exercises the retry the production scheduler would actually produce.
 - [ ] **(LEO-089) The free-tier quota gate runs before any isTest check, so once an entity reaches 100 messages the…** — blocked: needs-human: ATTEMPT 2 CONFIRMS ATTEMPT 1 — the fix IS the quota block, so a run may not ship it. Verified independently
   Found by the grader of LEO-040 (medium, backend/src/routes/chat.js:78). The free-tier quota gate
   runs before any `isTest` check, so once an entity reaches 100 messages the playground returns
@@ -821,6 +813,14 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-130) Both retry tests only pass because they stay inside the same cron hour while claiming otherwise:…** — blocked: already-done: LEO-129 (fecfaf9, PR #138) fixed both named retry tests; both now use MONDAY_13 + HOUR. 60/60 pass. (done by Daniel, outside the routine, 2026-12-26)
+  Found by the grader of LEO-100 (medium, backend/test/weekly-digest.test.js:785). Both retry
+  tests only pass because they stay inside the same cron hour while claiming otherwise: line 785
+  is commented "An hourly tick an hour later" but uses MONDAY_13 + 60 * 1000 (one minute), and the
+  never-sent test at 791 asserts weeklyDigestDue(...) === true at MONDAY_13 + 60 * 1000 with the
+  comment "the first-run arm, not the gap guard, is what the retry meets" — with a real hourly
+  offset (MONDAY_13 + HOUR) the first returns 0 sends and the second returns false, so neither
+  test exercises the retry the production scheduler would actually produce.
 - [x] **(LEO-181) A breadcrumb `<title>` makes "Home" the subject line of every chunk on the page** (routine 2026-12-24, 769f504)
   `services/chunkShape.js` gives an H1-less page a subject taken from its `<title>` and stamps it into the header of
   every chunk on that page (LEO-147). `TITLE_SEP_RE` at line 59 is `/\s+(?:[|–—·•»>]|-)\s+/`, which counts `>` and
