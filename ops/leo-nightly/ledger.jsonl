@@ -777,3 +777,4 @@
 {"event":"ack","items":["LEO-181"],"by":"daniel","source":"bridge","atUtc":"2026-12-26T04:58:08.030Z"}
 {"event":"note","text":"bridge queue.settle: LEO-130 closed as done by Daniel","source":"bridge","command":"queue.settle","item":"LEO-130","as":"done","atUtc":"2026-12-26T05:45:40.757Z"}
 {"event":"claim","runId":"2026-12-29T06:39:03.021Z","item":"LEO-182","model":"claude-opus-5","effort":"xhigh","attempt":1,"atUtc":"2026-12-29T06:40:19.512Z"}
+{"event":"complete","runId":"2026-12-29T06:39:03.021Z","item":"LEO-182","mergeSha":"e4e02323a1e6fad24bccf3640d050f07ddc27690","durationMin":13,"costUsd":null,"model":"claude-opus-5","effort":"xhigh","atUtc":"2026-12-29T06:53:23.906Z"}
