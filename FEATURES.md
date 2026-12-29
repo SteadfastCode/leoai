@@ -834,7 +834,7 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
   Out of scope: why the embedding failed and any retry of it inside one run (`services/embeddings.js` is
   denylisted); the thin-page grouping in `services/scraper.js`; `routes/chat.js`; and the restore path (LEO-183).
 
-- [ ] **(LEO-185) A snapshot restore cannot be undone — nothing archives the chunks it replaces** [proposed]
+- [ ] **(LEO-185) A snapshot restore cannot be undone — nothing archives the chunks it replaces** [needs-human]
   `createSnapshot` (`backend/src/services/scrapePersist.js:48`) is called from the crawl paths only —
   `routes/scrape.js:138` and `services/leoRefresh.js:338` — so every snapshot holds the chunks that existed *before*
   a crawl. `POST /scrape/snapshots/:id/restore` (`backend/src/routes/scrape.js:80-102`) loads the archived chunks and

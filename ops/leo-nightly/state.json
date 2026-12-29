@@ -531,8 +531,8 @@
       "cluster": null,
       "branch": null,
       "dependsOn": [],
-      "needsHuman": false,
-      "proposed": true,
+      "needsHuman": true,
+      "proposed": false,
       "priority": false,
       "distribute": null,
       "coldReview": false,
@@ -559,26 +559,8 @@
       "runId": null,
       "lastFail": null
     },
-    "LEO-182": {
-      "order": 32,
-      "title": "Backlog audit: file new candidates under Proposed",
-      "status": "done",
-      "attempts": 1,
-      "cluster": null,
-      "branch": "routine/item/LEO-182",
-      "dependsOn": [],
-      "needsHuman": false,
-      "proposed": false,
-      "priority": false,
-      "distribute": null,
-      "coldReview": false,
-      "notBefore": "2026-12-29",
-      "claimedAtUtc": "2026-12-29T06:40:19.512Z",
-      "runId": "2026-12-29T06:39:03.021Z",
-      "lastFail": null
-    },
     "LEO-187": {
-      "order": 33,
+      "order": 32,
       "title": "Backlog audit: file new candidates under Proposed",
       "status": "pending",
       "attempts": 0,
@@ -596,7 +578,7 @@
       "lastFail": null
     },
     "LEO-089": {
-      "order": 34,
+      "order": 33,
       "title": "The free-tier quota gate runs before any isTest check, so once an entity reaches 100 messages the…",
       "status": "blocked",
       "attempts": 2,
@@ -612,6 +594,24 @@
       "claimedAtUtc": "2026-10-15T12:36:27.984Z",
       "runId": null,
       "lastFail": "failed"
+    },
+    "LEO-182": {
+      "order": null,
+      "title": "Backlog audit: file new candidates under Proposed",
+      "status": "done",
+      "attempts": 1,
+      "cluster": null,
+      "branch": "routine/item/LEO-182",
+      "dependsOn": [],
+      "needsHuman": false,
+      "proposed": false,
+      "priority": false,
+      "distribute": null,
+      "coldReview": false,
+      "notBefore": "2026-12-29",
+      "claimedAtUtc": "2026-12-29T06:40:19.512Z",
+      "runId": "2026-12-29T06:39:03.021Z",
+      "lastFail": null
     },
     "LEO-130": {
       "order": null,
