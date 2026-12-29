@@ -773,6 +773,119 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
   in a comment is enough — closing it needs a proxy or a Chromium host-resolver rule, which is its own item);
   `backend/index.js`; and every other admin route.
 
+- [ ] **(LEO-183) A restored group chunk leaves its member pages describing the crawl the restore rolled back** [proposed]
+  `planRestorePageUpdates` (`backend/src/services/scrapePersist.js:445`) skips every group chunk — `isGroupChunk`,
+  line 435 — so a restore writes no `ScrapedPage` row at all for a thin page whose text lives inside a group chunk.
+  LEO-171 named this and left it: "group chunks, whose `sourceUrls` span several pages so 'the restored URLs' is not
+  a clean set — the helper should skip a group chunk rather than mis-mark its members, and solving it properly is a
+  separate item." This is that item. The consequence is precisely the permanence bug LEO-173 fixed for normal pages:
+  `restoreArchivedChunks` (line 469) re-inserts the archived group chunk and its delete does reach the live copy at
+  the group key, but every member page keeps the `contentHash` the rolled-back crawl wrote. The next smart rescrape
+  matches that hash, never marks the group changed, never rebuilds it — and the restored, older grouped text stays
+  in the corpus indefinitely. Nothing says so either: the only trace is a count (`groupChunksSkipped`, line 489) in
+  one light-tier line at 497.
+  Build: mark the members instead of skipping them. For each restored group chunk, every url in `sourceUrls` other
+  than the group key gets the same `$set` the normal path writes — `contentHash: restoredHash(snapshotId)`,
+  `chromeStamp: ''` — so the next rescrape re-reads the page and rebuilds the group from it. `chunkCount` cannot be
+  a per-url count here: `tallyChunkCounts` (line 285) already credits a group chunk to `chunk.url` plus every
+  `sourceUrls` entry, so build the counts with that helper over the whole restored set and write what it returns.
+  Keep no upsert — a member row the rolled-back crawl created is still LEO-138's to put back — and keep producing no
+  op for a synthetic group key no page row sits at. Tiered logging: the light-tier line must name how many member
+  rows were marked and how many group keys had none, with the group url, not a bare total.
+  Files: `backend/src/services/scrapePersist.js`, `backend/test/snapshot-restore.test.js`.
+  *Verify:* `node --test` on `planRestorePageUpdates` with no DB — a group chunk naming three member pages produces
+  one op per member and none for the synthetic group key; a group chunk whose group url IS one of its members
+  (LEO-163) produces exactly one op for that url, not two; a member credited by two group chunks gets `chunkCount`
+  2; a snapshot mixing normal and group chunks writes both; an empty input still returns `[]`, and no op ever
+  carries an empty filter. Confirm the member-marking assertion goes red against unmodified `main`. Then
+  `cd backend && yarn verify && yarn test`.
+  Out of scope: restoring `ScrapedPage` rows the rolled-back crawl created or retired (LEO-138 owns retirement);
+  `Entity.siteChrome`; snapshot retention, already capped at `MAX_SNAPSHOTS_PER_DOMAIN`; archiving the live chunks a
+  restore replaces (LEO-185); any dashboard surface (LEO-186); and `services/embeddings.js`, which is denylisted.
+
+- [ ] **(LEO-184) A successfully embedded group chunk is silently discarded when its group URL is a page whose embedding failed** [proposed]
+  `persistRescrapeResult` builds `hashUpdateUrls` from every entry in `pageHashUpdates`
+  (`backend/src/services/scrapePersist.js:642`), including the ones the page loop never wrote: a URL in
+  `skippedUrls` takes the `continue` at line 645 and writes nothing at all. The thin-group loop then finds that URL
+  in `hashUpdateUrls` and `continue`s too (line 699) on the comment that its group chunks were "written above
+  already, in the same call as that URL's own chunks" — which is false for exactly this case.
+  `replaceGroupChunksForUrl` is never called, so chunks that embedded successfully are thrown away. Found by the
+  grader of LEO-137 (medium) and never filed.
+  The comment's second claim — "the next rescrape retries the whole URL" — does not rescue it. Only the colliding
+  page's own hash is held back. The group's member thin pages have their own `pageHashUpdates` entries and are not
+  in `skippedUrls`, so the page loop writes their new hashes and, producing no individual chunks, takes
+  `clearChunksForUrl` (line 663) and deletes their old ones. Net: the members' text leaves the corpus, and the next
+  smart rescrape reads them as unchanged and never rebuilds the group. Reaching it needs only what LEO-137 made
+  ordinary — the group key for thin top-level pages is the site root, which is the home page — plus one embedding
+  failure on that page.
+  Build: exclude the skipped URLs where the set is built — `pageHashUpdates.filter(p => !skippedUrls.has(p.url))` —
+  so a group key colliding with an embed-skipped page falls through to `replaceGroupChunksForUrl`. That call is
+  LEO-163's scoped delete: it removes only chunks whose `sourceUrls` name some other url, so the skipped page's own
+  chunks stay exactly where the `continue` meant to leave them. Rewrite the comment to say which of the two cases
+  each branch covers. Tiered logging: at light tier log the group write the old code dropped, naming the colliding
+  URL and that its own embedding failed — a group that silently stops being written is otherwise indistinguishable
+  from a group with nothing to write.
+  Files: `backend/src/services/scrapePersist.js`, `backend/test/scrape-persist.test.js`.
+  *Verify:* `node --test` against the existing `scrape-persist.test.js` harness — a run whose group URL equals a
+  page URL in `skippedUrls` writes the group chunks and leaves that page's own chunks and `contentHash` untouched;
+  the same run with the page not skipped still takes the one-call path and writes both sets exactly once (LEO-137's
+  regression guard stays green); a group URL equal to an *unchanged* page's URL still takes the scoped delete
+  (LEO-163). Confirm the first assertion goes red against unmodified `main`. Then `cd backend && yarn verify && yarn test`.
+  Out of scope: why the embedding failed and any retry of it inside one run (`services/embeddings.js` is
+  denylisted); the thin-page grouping in `services/scraper.js`; `routes/chat.js`; and the restore path (LEO-183).
+
+- [ ] **(LEO-185) A snapshot restore cannot be undone — nothing archives the chunks it replaces** [proposed]
+  `createSnapshot` (`backend/src/services/scrapePersist.js:48`) is called from the crawl paths only —
+  `routes/scrape.js:138` and `services/leoRefresh.js:338` — so every snapshot holds the chunks that existed *before*
+  a crawl. `POST /scrape/snapshots/:id/restore` (`backend/src/routes/scrape.js:80-102`) loads the archived chunks and
+  hands them to `restoreArchivedChunks`, which inserts them and then deletes the live ones at those urls. Those live
+  chunks are the output of the most recent crawl and are archived nowhere, so restoring the wrong snapshot — or
+  restoring one and then wanting the current corpus back — has no path back at all. The audit entry
+  (`snapshot.restore`, `routes/scrape.js:105`) is the only trace that anything was replaced.
+  Build: snapshot before the restore. In the route, after `archived` is loaded and before `restoreArchivedChunks`,
+  call `createSnapshot(domain, 'restore', urls)` over the same urls the restore will touch. Add `'restore'` to
+  `ScrapeSnapshot.mode`'s enum — an added value is safe, no stored document fails validation on save — so the list
+  endpoint can tell a pre-restore backup from a pre-crawl one. The ordering is the requirement, not an accident, and
+  must be stated in a comment: `createSnapshot` keeps only `MAX_SNAPSHOTS_PER_DOMAIN` (10) per domain and deletes
+  the oldest, so on a domain already at the cap the pre-restore snapshot can evict the very snapshot being restored
+  — harmless only because `archived` is already in memory. Report the new snapshot id in the response and in the
+  audit details. Tiered logging: at light tier one line naming the snapshot created, the url count it archived, and
+  that a restore is what created it, so a restore that is itself later rolled back reads in order.
+  Files: `backend/src/routes/scrape.js`, `backend/src/models/ScrapeSnapshot.js`, `backend/test/snapshot-restore.test.js`.
+  *Verify:* `node --test` driving the real scrape router over http with `mongodb-memory-server` the way
+  `backend/test/kb-search.test.js` does — a restore creates exactly one new `ScrapeSnapshot` with `mode: 'restore'`
+  whose `ArchivedChunk` rows match the live chunks the restore replaced; a restore with `?url=` archives only that
+  page's chunks; a 404 for a missing snapshot or an empty archive creates no snapshot at all; a domain already
+  holding `MAX_SNAPSHOTS_PER_DOMAIN` snapshots still completes the restore; and an unauthenticated or
+  non-superadmin request is still refused. Then `cd backend && yarn verify && yarn test`.
+  Out of scope: any UI for it (LEO-186); raising `MAX_SNAPSHOTS_PER_DOMAIN`; group-chunk page marking (LEO-183);
+  opening restore to non-superadmins; `backend/index.js`; and pruning `ArchivedChunk` by age.
+
+- [ ] **(LEO-186) Snapshots are invisible in the dashboard — the only rollback for a bad crawl is a hand-made API call** [proposed]
+  `GET /scrape/snapshots`, `GET /scrape/snapshots/:id/chunks` and `POST /scrape/snapshots/:id/restore`
+  (`backend/src/routes/scrape.js:60-115`) are all superadmin-gated and already shaped for a reader — the list even
+  drops `affectedUrls` so it stays cheap. Nothing in `dashboard/src` calls any of them: the only mentions of a
+  snapshot anywhere in the dashboard are the audit-log filter label (`views/AuditLog.vue:18`) and the delete-entity
+  warning text (`views/AdminEntities.vue:250`). So LeoAI's one rollback for a crawl that wrecked a knowledge base is
+  reachable only through curl or the MCP server, and the snapshots themselves are unreadable: a superadmin cannot
+  see that a domain has ten of them, when they were taken, or what a given one holds, before deciding.
+  Build: a superadmin-only Snapshots view, read-first. An entity `v-autocomplete` like `PageExplorer.vue`'s, a list
+  of that domain's snapshots with mode, `createdAt`, `chunkCount` and `pageCount`, and an expandable per-URL chunk
+  viewer backed by the existing `:id/chunks` endpoint. Restore stays behind a confirm-by-domain dialog in the shape
+  `AdminEntities.vue` already uses for the hard delete, with the per-URL form offered explicitly — restoring one
+  page is the common case and the whole-snapshot restore is the one that needs the friction. Wire it as its own nav
+  drawer item under Admin, add the three calls to `dashboard/src/lib/api.js`, and keep the router query params in
+  sync (`domain`) the way Page Explorer does.
+  Files: new `dashboard/src/views/Snapshots.vue`, `dashboard/src/main.js` (the route table), `dashboard/src/App.vue`
+  (the Admin nav drawer), `dashboard/src/lib/api.js`, new `dashboard/test/snapshots.spec.js`. No backend file changes.
+  *Verify:* `cd dashboard && yarn install --frozen-lockfile && yarn build && yarn test` — vitest specs against the
+  pure logic only, with `v-*` globally stubbed as the existing specs do: the row formatting (mode label, relative
+  age, chunk/page counts), the confirm dialog's enable rule (the typed domain must match exactly, trimmed and
+  case-insensitively), and that the restore call is not issued while the dialog is unconfirmed.
+  Out of scope: every backend file — the endpoints exist and this item adds none (LEO-185 owns the pre-restore
+  snapshot, LEO-183 the page marking); exposing snapshots to non-superadmins; a diff view between a snapshot and
+  the live chunks; and deleting a snapshot from the UI.
+
 ## Block L — Backlog upkeep
 
 
@@ -786,6 +899,22 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 
 - [x] **(LEO-182) Backlog audit: file new candidates under Proposed** [not-before: 2026-12-29]
+  A standing upkeep item, last on purpose: it runs only when nothing above it is claimable.
+  For this item ONLY, `docs/wishlist.md`, `CLAUDE.md` "Known Issues" and "Alpha Roadmap", `docs/pricing-strategy.md`,
+  the outcomes under Completed Items, review files under `ops/leo-nightly/` and TODO/FIXME comments are candidate
+  sources. The wishlist holds full specs of features that already shipped, so for every candidate grep the code and
+  `git log` and confirm it is NOT built before filing it; re-proposing a shipped feature is the failure this item
+  exists to prevent. File 3–8 items under `## Proposed` in this file's exact format (next free ids, never reuse
+  one): a one-line title, then an indented body with what to build, the files involved, the verify commands, and
+  what is out of scope. Tag every filed item `[proposed]` — the routine
+  promotes it after a 48-hour veto window (the daily update says what is coming; `queue demote` holds one back). Skip anything needing a phone, a console, a credential or a pricing decision unless the
+  item IS that decision. Then renew this item: append a copy of this block at the bottom of Block L with the next
+  free id and the tag `[not-before: <today + 7 days as YYYY-MM-DD>]`, so it runs weekly. The PR touches only
+  FEATURES.md. *Verify:* `node <orchestrator> lint leoai --worktree` exits 0 and its `items` count covers
+  every item you filed (the `<orchestrator>` path is the one this runbook names for `diff-policy`). Do NOT
+  run `node ops/leo-nightly/build-state.js` — see the superseded note at the top of this file.
+
+- [ ] **(LEO-187) Backlog audit: file new candidates under Proposed** [not-before: 2027-01-05]
   A standing upkeep item, last on purpose: it runs only when nothing above it is claimable.
   For this item ONLY, `docs/wishlist.md`, `CLAUDE.md` "Known Issues" and "Alpha Roadmap", `docs/pricing-strategy.md`,
   the outcomes under Completed Items, review files under `ops/leo-nightly/` and TODO/FIXME comments are candidate
