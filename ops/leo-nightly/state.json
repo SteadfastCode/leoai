@@ -76,10 +76,10 @@
     "LEO-183": {
       "order": 5,
       "title": "A restored group chunk leaves its member pages describing the crawl the restore rolled back",
-      "status": "pending",
-      "attempts": 0,
+      "status": "claimed",
+      "attempts": 1,
       "cluster": null,
-      "branch": null,
+      "branch": "routine/item/LEO-183",
       "dependsOn": [],
       "needsHuman": false,
       "proposed": false,
@@ -87,8 +87,8 @@
       "distribute": null,
       "coldReview": false,
       "notBefore": null,
-      "claimedAtUtc": null,
-      "runId": null,
+      "claimedAtUtc": "2026-12-31T07:00:56.861Z",
+      "runId": "2026-12-31T06:59:19.598Z",
       "lastFail": null
     },
     "LEO-184": {

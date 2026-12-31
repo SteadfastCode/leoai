@@ -141,7 +141,7 @@ This section has no gate of its own, which is the only honest place to put it ba
 It sits above "## Block L — Backlog upkeep" on purpose: returned work should go before the
 standing audit, which is last so it runs only when nothing else is claimable.
 
-- [ ] **(LEO-183) A restored group chunk leaves its member pages describing the crawl the restore rolled back**
+- [x] **(LEO-183) A restored group chunk leaves its member pages describing the crawl the restore rolled back**
   `planRestorePageUpdates` (`backend/src/services/scrapePersist.js:445`) skips every group chunk — `isGroupChunk`,
   line 435 — so a restore writes no `ScrapedPage` row at all for a thin page whose text lives inside a group chunk.
   LEO-171 named this and left it: "group chunks, whose `sourceUrls` span several pages so 'the restored URLs' is not
