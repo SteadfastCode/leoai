@@ -203,6 +203,15 @@ export const triggerScrape    = (data)         => api.post('/scrape', data)
 export const getChunks        = (domain, url)  => api.get(`/api/dashboard/entities/${domain}/chunks`, { params: { url } })
 export const getActiveScrapes = ()             => api.get('/scrape/active')
 export const getScrapedPages  = (params)       => api.get('/scrape/pages', { params })
+
+// ── Scrape snapshots (superadmin) ────────────────────────────────────────────
+// The only rollback LeoAI has for a crawl that wrecked a knowledge base. The
+// list deliberately drops `affectedUrls` server-side to stay cheap, so the
+// per-URL view has to come from the chunks call below. Both restore scopes are
+// the same endpoint: `url` present restores one page, absent restores the lot.
+export const getSnapshots      = (domain)   => api.get('/scrape/snapshots', { params: { domain } })
+export const getSnapshotChunks = (id, url)  => api.get(`/scrape/snapshots/${id}/chunks`, { params: url ? { url } : {} })
+export const restoreSnapshot   = (id, url)  => api.post(`/scrape/snapshots/${id}/restore`, null, { params: url ? { url } : {} })
 export const postOwnerReply   = (domain, id, data) => api.post(`/api/dashboard/entities/${domain}/conversations/${id}/reply`, data)
 export const resolveHandoff   = (domain, id)       => api.post(`/api/dashboard/entities/${domain}/conversations/${id}/resolve-handoff`)
 

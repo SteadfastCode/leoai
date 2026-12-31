@@ -18,6 +18,7 @@ import Team from './views/Team.vue'
 import AcceptInvite from './views/AcceptInvite.vue'
 import Crawls from './views/Crawls.vue'
 import PageExplorer from './views/PageExplorer.vue'
+import Snapshots from './views/Snapshots.vue'
 import AdminEntities from './views/AdminEntities.vue'
 import Fleet from './views/Fleet.vue'
 import AuditLog from './views/AuditLog.vue'
@@ -77,6 +78,7 @@ const router = createRouter({
     { path: '/team', component: Team },
     { path: '/crawls', component: Crawls, meta: { superadmin: true } },
     { path: '/page-explorer', component: PageExplorer, meta: { superadmin: true } },
+    { path: '/snapshots', component: Snapshots, meta: { superadmin: true } },
     { path: '/entities', component: AdminEntities, meta: { superadmin: true } },
     { path: '/fleet', component: Fleet, meta: { superadmin: true } },
     { path: '/audit-log', component: AuditLog, meta: { superadmin: true } },

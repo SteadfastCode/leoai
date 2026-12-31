@@ -55,7 +55,7 @@ watch(isMobile, (mobile) => { drawer.value = !mobile })
 // Entity and Admin layers also navigates, but keeps the drawer open so a page can be picked.
 function closeDrawerOnMobile() { if (isMobile.value) drawer.value = false }
 
-const adminPaths = ['/fleet', '/entities', '/crawls', '/page-explorer', '/chat-preview', '/ministry-requests', '/codes', '/logs', '/api-keys', '/audit-log', '/usage-report']
+const adminPaths = ['/fleet', '/entities', '/crawls', '/page-explorer', '/snapshots', '/chat-preview', '/ministry-requests', '/codes', '/logs', '/api-keys', '/audit-log', '/usage-report']
 const navLayer = ref(adminPaths.some(p => router.currentRoute.value.path.startsWith(p)) ? 'admin' : 'entity')
 
 const entityNavItems = [
@@ -88,6 +88,7 @@ const adminNavItems = [
   { title: 'Entities', icon: 'mdi-domain',              to: '/entities' },
   { title: 'Crawls',         icon: 'mdi-web-sync',            to: '/crawls' },
   { title: 'Page Explorer', icon: 'mdi-table-search',        to: '/page-explorer' },
+  { title: 'Snapshots', icon: 'mdi-backup-restore',      to: '/snapshots' },
   { title: 'Chat',     icon: 'mdi-chat-outline',        to: '/chat-preview' },
   { title: 'Ministry Requests', icon: 'mdi-church',     to: '/ministry-requests' },
   { title: 'Codes',    icon: 'mdi-ticket-percent-outline', to: '/codes' },
