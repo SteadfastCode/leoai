@@ -143,30 +143,6 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [x] **(LEO-186) Snapshots are invisible in the dashboard — the only rollback for a bad crawl is a hand-made API call**
-  `GET /scrape/snapshots`, `GET /scrape/snapshots/:id/chunks` and `POST /scrape/snapshots/:id/restore`
-  (`backend/src/routes/scrape.js:60-115`) are all superadmin-gated and already shaped for a reader — the list even
-  drops `affectedUrls` so it stays cheap. Nothing in `dashboard/src` calls any of them: the only mentions of a
-  snapshot anywhere in the dashboard are the audit-log filter label (`views/AuditLog.vue:18`) and the delete-entity
-  warning text (`views/AdminEntities.vue:250`). So LeoAI's one rollback for a crawl that wrecked a knowledge base is
-  reachable only through curl or the MCP server, and the snapshots themselves are unreadable: a superadmin cannot
-  see that a domain has ten of them, when they were taken, or what a given one holds, before deciding.
-  Build: a superadmin-only Snapshots view, read-first. An entity `v-autocomplete` like `PageExplorer.vue`'s, a list
-  of that domain's snapshots with mode, `createdAt`, `chunkCount` and `pageCount`, and an expandable per-URL chunk
-  viewer backed by the existing `:id/chunks` endpoint. Restore stays behind a confirm-by-domain dialog in the shape
-  `AdminEntities.vue` already uses for the hard delete, with the per-URL form offered explicitly — restoring one
-  page is the common case and the whole-snapshot restore is the one that needs the friction. Wire it as its own nav
-  drawer item under Admin, add the three calls to `dashboard/src/lib/api.js`, and keep the router query params in
-  sync (`domain`) the way Page Explorer does.
-  Files: new `dashboard/src/views/Snapshots.vue`, `dashboard/src/main.js` (the route table), `dashboard/src/App.vue`
-  (the Admin nav drawer), `dashboard/src/lib/api.js`, new `dashboard/test/snapshots.spec.js`. No backend file changes.
-  *Verify:* `cd dashboard && yarn install --frozen-lockfile && yarn build && yarn test` — vitest specs against the
-  pure logic only, with `v-*` globally stubbed as the existing specs do: the row formatting (mode label, relative
-  age, chunk/page counts), the confirm dialog's enable rule (the typed domain must match exactly, trimmed and
-  case-insensitively), and that the restore call is not issued while the dialog is unconfirmed.
-  Out of scope: every backend file — the endpoints exist and this item adds none (LEO-185 owns the pre-restore
-  snapshot, LEO-183 the page marking); exposing snapshots to non-superadmins; a diff view between a snapshot and
-  the live chunks; and deleting a snapshot from the UI.
 
 ## Proposed
 
@@ -864,6 +840,30 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-186) Snapshots are invisible in the dashboard — the only rollback for a bad crawl is a hand-made API call** (routine 2026-12-31, 954be61)
+  `GET /scrape/snapshots`, `GET /scrape/snapshots/:id/chunks` and `POST /scrape/snapshots/:id/restore`
+  (`backend/src/routes/scrape.js:60-115`) are all superadmin-gated and already shaped for a reader — the list even
+  drops `affectedUrls` so it stays cheap. Nothing in `dashboard/src` calls any of them: the only mentions of a
+  snapshot anywhere in the dashboard are the audit-log filter label (`views/AuditLog.vue:18`) and the delete-entity
+  warning text (`views/AdminEntities.vue:250`). So LeoAI's one rollback for a crawl that wrecked a knowledge base is
+  reachable only through curl or the MCP server, and the snapshots themselves are unreadable: a superadmin cannot
+  see that a domain has ten of them, when they were taken, or what a given one holds, before deciding.
+  Build: a superadmin-only Snapshots view, read-first. An entity `v-autocomplete` like `PageExplorer.vue`'s, a list
+  of that domain's snapshots with mode, `createdAt`, `chunkCount` and `pageCount`, and an expandable per-URL chunk
+  viewer backed by the existing `:id/chunks` endpoint. Restore stays behind a confirm-by-domain dialog in the shape
+  `AdminEntities.vue` already uses for the hard delete, with the per-URL form offered explicitly — restoring one
+  page is the common case and the whole-snapshot restore is the one that needs the friction. Wire it as its own nav
+  drawer item under Admin, add the three calls to `dashboard/src/lib/api.js`, and keep the router query params in
+  sync (`domain`) the way Page Explorer does.
+  Files: new `dashboard/src/views/Snapshots.vue`, `dashboard/src/main.js` (the route table), `dashboard/src/App.vue`
+  (the Admin nav drawer), `dashboard/src/lib/api.js`, new `dashboard/test/snapshots.spec.js`. No backend file changes.
+  *Verify:* `cd dashboard && yarn install --frozen-lockfile && yarn build && yarn test` — vitest specs against the
+  pure logic only, with `v-*` globally stubbed as the existing specs do: the row formatting (mode label, relative
+  age, chunk/page counts), the confirm dialog's enable rule (the typed domain must match exactly, trimmed and
+  case-insensitively), and that the restore call is not issued while the dialog is unconfirmed.
+  Out of scope: every backend file — the endpoints exist and this item adds none (LEO-185 owns the pre-restore
+  snapshot, LEO-183 the page marking); exposing snapshots to non-superadmins; a diff view between a snapshot and
+  the live chunks; and deleting a snapshot from the UI.
 - [x] **(LEO-184) A successfully embedded group chunk is silently discarded when its group URL is a page whose embedding failed** (routine 2026-12-31, cb3ebd8)
   `persistRescrapeResult` builds `hashUpdateUrls` from every entry in `pageHashUpdates`
   (`backend/src/services/scrapePersist.js:642`), including the ones the page loop never wrote: a URL in

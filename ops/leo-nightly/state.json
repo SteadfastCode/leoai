@@ -76,7 +76,7 @@
     "LEO-186": {
       "order": 5,
       "title": "Snapshots are invisible in the dashboard — the only rollback for a bad crawl is a hand-made API call",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-186",
