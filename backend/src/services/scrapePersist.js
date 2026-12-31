@@ -428,12 +428,27 @@ function debugRestore(tier, message) {
 }
 
 // A group chunk carries the GROUP url on `chunk.url` and its member pages in
-// `sourceUrls` (multi-URL chunking for thin pages), so "the restored URLs" is
-// not a clean set for it: the group url can be a real page's own url (LEO-163),
-// and the members are pages this restore did not individually roll back. It is
-// skipped here rather than mis-marking either — counted, so the log says so.
+// `sourceUrls` (multi-URL chunking for thin pages). The group url is a
+// synthetic key — '/staff/' for '/staff/ann' and '/staff/bob' — and since
+// LEO-137 made every stored URL canonical it can also be byte-identical to a
+// real page's own url (LEO-163).
 function isGroupChunk(chunk) {
   return (chunk.sourceUrls || []).some((u) => u && u !== chunk.url);
+}
+
+// The page rows one restored chunk describes.
+//
+// For a normal chunk that is its own url. For a GROUP chunk the restored text
+// is the member pages' text, so the rows that describe it are the members in
+// `sourceUrls` — and NOT the synthetic group key, which usually has no page row
+// at all and, where LEO-163's collision puts a real page there, describes a
+// page this restore did not roll back. The one case the key is included is the
+// one where it earns it: it appears in its own `sourceUrls`, so the page at that
+// url really was folded into the group, and it is credited exactly once.
+function restoredPageUrls(chunk) {
+  const urls = new Set((chunk.sourceUrls || []).filter(Boolean));
+  if (!isGroupChunk(chunk)) urls.add(chunk.url);
+  return urls;
 }
 
 // Pure: the per-URL ScrapedPage writes a restore of `chunks` implies.
@@ -442,19 +457,63 @@ function isGroupChunk(chunk) {
 // with an empty filter, which would rewrite every page row in the collection.
 // No upsert: a row the rolled-back crawl created, or that page retirement has
 // since removed, is LEO-138's to put back, not a restore's.
+//
+// A group chunk's members are marked, not skipped (LEO-183). Skipping them left
+// precisely the permanence bug LEO-173 fixed for normal pages: the restore
+// re-inserts the older grouped text, every member page keeps the contentHash
+// the rolled-back crawl wrote, the next smart rescrape matches that hash, never
+// marks the group changed and never rebuilds it — so the rolled-back text stays
+// in the corpus for as long as the member pages themselves do not change.
+//
+// `chunkCount` cannot be counted per url here, because a group chunk counts
+// towards several: tallyChunkCounts (LEO-028) credits `chunk.url` plus every
+// `sourceUrls` entry, which is exactly what the crawl path writes, so the
+// restore writes what that same helper returns over the whole restored set.
+// Its entry for a synthetic group key is simply never read.
 function planRestorePageUpdates({ domain, snapshotId, chunks = [] }) {
   if (!domain || !snapshotId) return [];
-  const counts = new Map();
-  for (const chunk of chunks || []) {
-    if (!chunk || !chunk.url || isGroupChunk(chunk)) continue;
-    counts.set(chunk.url, (counts.get(chunk.url) || 0) + 1);
+  const valid = (chunks || []).filter((c) => c && c.url);
+  // Null-prototype: a url is a key here, and `counts['toString']` off a plain
+  // object literal is a function, not a count.
+  const counts = tallyChunkCounts(valid, Object.create(null));
+  const urls = new Set();
+  for (const chunk of valid) {
+    for (const url of restoredPageUrls(chunk)) urls.add(url);
   }
-  return [...counts].map(([url, chunkCount]) => ({
+  return [...urls].map((url) => ({
     updateOne: {
       filter: { domain, url },
-      update: { $set: { contentHash: restoredHash(snapshotId), chunkCount, chromeStamp: '' } },
+      update: {
+        $set: {
+          contentHash: restoredHash(snapshotId),
+          chunkCount: counts[url] || 0,
+          chromeStamp: '',
+        },
+      },
     },
   }));
+}
+
+// Pure: what the log needs to say about the group chunks in a restore — per
+// group url, never a bare total, because "some group somewhere" is unreadable
+// weeks later when the question is why one page never updated.
+//
+// `members` are the page rows that group marked. `keyIsMember` says whether the
+// group url itself was one of them; where it is false the synthetic key got no
+// op, which is the deliberate behaviour and the thing worth naming.
+function summarizeRestoredGroups(chunks = []) {
+  const groups = new Map();
+  for (const chunk of chunks || []) {
+    if (!chunk || !chunk.url || !isGroupChunk(chunk)) continue;
+    const group = groups.get(chunk.url) || { members: new Set(), keyIsMember: false };
+    for (const url of chunk.sourceUrls || []) {
+      if (!url) continue;
+      if (url === chunk.url) group.keyIsMember = true;
+      else group.members.add(url);
+    }
+    groups.set(chunk.url, group);
+  }
+  return groups;
 }
 
 // Apply a snapshot's archived chunks over the live ones, then mark the pages
@@ -469,7 +528,7 @@ function planRestorePageUpdates({ domain, snapshotId, chunks = [] }) {
 async function restoreArchivedChunks({ domain, snapshotId, archived = [] }) {
   const urls = [...new Set((archived || []).map((c) => c && c.url).filter(Boolean))];
   if (!archived || archived.length === 0) {
-    return { restored: 0, deleted: 0, urls, pagesMarked: 0, groupChunksSkipped: 0 };
+    return { restored: 0, deleted: 0, urls, pagesMarked: 0, memberRowsMarked: 0, groupKeysUnmarked: 0 };
   }
 
   const inserted = await Chunk.insertMany(
@@ -486,17 +545,39 @@ async function restoreArchivedChunks({ domain, snapshotId, archived = [] }) {
   const ops = planRestorePageUpdates({ domain, snapshotId, chunks: archived });
   if (ops.length > 0) await ScrapedPage.bulkWrite(ops);
 
-  const groupChunksSkipped = archived.filter((c) => c && isGroupChunk(c)).length;
+  const groups = summarizeRestoredGroups(archived);
+  const memberUrls = new Set();
+  for (const [groupUrl, group] of groups) {
+    for (const url of group.members) memberUrls.add(url);
+    if (group.keyIsMember) memberUrls.add(groupUrl);
+  }
+  const memberRowsMarked = ops.filter((o) => memberUrls.has(o.updateOne.filter.url)).length;
+  const groupKeysUnmarked = [...groups.values()].filter((g) => !g.keyIsMember).length;
+
   debugRestore(
     'light',
     `${domain}: restored ${inserted.length} chunk(s) from snapshot ${snapshotId} across ${urls.length} url(s); ` +
     `marked ${ops.length} page row(s) stale (contentHash ${restoredHash(snapshotId)}, chunkCount re-tallied, chromeStamp cleared) ` +
     `so the next rescrape re-reads them — source: this restore replaced their chunks, so the stored hash described the crawl that was rolled back`
   );
-  if (groupChunksSkipped > 0) {
+  // Named per group url, not summed (LEO-183): a restore that put grouped text
+  // back and left its member pages describing the rolled-back crawl made itself
+  // permanent, and the only way to answer "why is /staff/ann still stale text?"
+  // weeks later is a line that says /staff/ by name.
+  for (const [groupUrl, group] of groups) {
+    const keyNote = group.keyIsMember
+      ? 'the group key is one of them — source: it appears in its own sourceUrls, so a real page row sits at it'
+      : 'no op for the group key itself — source: it is a synthetic key absent from its own sourceUrls, so no page row describes it';
     debugRestore(
       'light',
-      `${domain}: left ${groupChunksSkipped} restored group chunk(s) unmarked — source: their sourceUrls span several pages, so no single page row describes them`
+      `${domain}: group ${groupUrl} — marked ${group.members.size + (group.keyIsMember ? 1 : 0)} member page row(s) stale, ${keyNote}`
+    );
+  }
+  if (groups.size > 0) {
+    debugRestore(
+      'light',
+      `${domain}: ${groups.size} group key(s) restored — ${memberRowsMarked} member page row(s) marked across them, ${groupKeysUnmarked} group key(s) marked nothing of their own — ` +
+      `source: a group chunk's text is its member pages' text, so marking the members is what makes the next rescrape re-read them and rebuild the group`
     );
   }
   debugRestore('normal', `${domain}: deleted ${del?.deletedCount || 0} superseded chunk(s) AFTER the insert — source: insert-before-delete, ids just written excluded`);
@@ -504,7 +585,7 @@ async function restoreArchivedChunks({ domain, snapshotId, archived = [] }) {
     debugRestore('verbose', `${domain}: ${op.updateOne.filter.url} — chunkCount ${op.updateOne.update.$set.chunkCount}, marked stale`);
   }
 
-  return { restored: inserted.length, deleted: del?.deletedCount || 0, urls, pagesMarked: ops.length, groupChunksSkipped };
+  return { restored: inserted.length, deleted: del?.deletedCount || 0, urls, pagesMarked: ops.length, memberRowsMarked, groupKeysUnmarked };
 }
 
 // Report which synthetic group keys the sweep-verdict pass stepped over, and
