@@ -143,7 +143,7 @@ standing audit, which is last so it runs only when nothing else is claimable.
 
 
 
-- [ ] **(LEO-186) Snapshots are invisible in the dashboard — the only rollback for a bad crawl is a hand-made API call**
+- [x] **(LEO-186) Snapshots are invisible in the dashboard — the only rollback for a bad crawl is a hand-made API call**
   `GET /scrape/snapshots`, `GET /scrape/snapshots/:id/chunks` and `POST /scrape/snapshots/:id/restore`
   (`backend/src/routes/scrape.js:60-115`) are all superadmin-gated and already shaped for a reader — the list even
   drops `affectedUrls` so it stays cheap. Nothing in `dashboard/src` calls any of them: the only mentions of a
