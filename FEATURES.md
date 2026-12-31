@@ -142,7 +142,7 @@ It sits above "## Block L — Backlog upkeep" on purpose: returned work should g
 standing audit, which is last so it runs only when nothing else is claimable.
 
 
-- [ ] **(LEO-184) A successfully embedded group chunk is silently discarded when its group URL is a page whose embedding failed**
+- [x] **(LEO-184) A successfully embedded group chunk is silently discarded when its group URL is a page whose embedding failed**
   `persistRescrapeResult` builds `hashUpdateUrls` from every entry in `pageHashUpdates`
   (`backend/src/services/scrapePersist.js:642`), including the ones the page loop never wrote: a URL in
   `skippedUrls` takes the `continue` at line 645 and writes nothing at all. The thin-group loop then finds that URL
