@@ -141,35 +141,6 @@ This section has no gate of its own, which is the only honest place to put it ba
 It sits above "## Block L — Backlog upkeep" on purpose: returned work should go before the
 standing audit, which is last so it runs only when nothing else is claimable.
 
-- [x] **(LEO-183) A restored group chunk leaves its member pages describing the crawl the restore rolled back**
-  `planRestorePageUpdates` (`backend/src/services/scrapePersist.js:445`) skips every group chunk — `isGroupChunk`,
-  line 435 — so a restore writes no `ScrapedPage` row at all for a thin page whose text lives inside a group chunk.
-  LEO-171 named this and left it: "group chunks, whose `sourceUrls` span several pages so 'the restored URLs' is not
-  a clean set — the helper should skip a group chunk rather than mis-mark its members, and solving it properly is a
-  separate item." This is that item. The consequence is precisely the permanence bug LEO-173 fixed for normal pages:
-  `restoreArchivedChunks` (line 469) re-inserts the archived group chunk and its delete does reach the live copy at
-  the group key, but every member page keeps the `contentHash` the rolled-back crawl wrote. The next smart rescrape
-  matches that hash, never marks the group changed, never rebuilds it — and the restored, older grouped text stays
-  in the corpus indefinitely. Nothing says so either: the only trace is a count (`groupChunksSkipped`, line 489) in
-  one light-tier line at 497.
-  Build: mark the members instead of skipping them. For each restored group chunk, every url in `sourceUrls` other
-  than the group key gets the same `$set` the normal path writes — `contentHash: restoredHash(snapshotId)`,
-  `chromeStamp: ''` — so the next rescrape re-reads the page and rebuilds the group from it. `chunkCount` cannot be
-  a per-url count here: `tallyChunkCounts` (line 285) already credits a group chunk to `chunk.url` plus every
-  `sourceUrls` entry, so build the counts with that helper over the whole restored set and write what it returns.
-  Keep no upsert — a member row the rolled-back crawl created is still LEO-138's to put back — and keep producing no
-  op for a synthetic group key no page row sits at. Tiered logging: the light-tier line must name how many member
-  rows were marked and how many group keys had none, with the group url, not a bare total.
-  Files: `backend/src/services/scrapePersist.js`, `backend/test/snapshot-restore.test.js`.
-  *Verify:* `node --test` on `planRestorePageUpdates` with no DB — a group chunk naming three member pages produces
-  one op per member and none for the synthetic group key; a group chunk whose group url IS one of its members
-  (LEO-163) produces exactly one op for that url, not two; a member credited by two group chunks gets `chunkCount`
-  2; a snapshot mixing normal and group chunks writes both; an empty input still returns `[]`, and no op ever
-  carries an empty filter. Confirm the member-marking assertion goes red against unmodified `main`. Then
-  `cd backend && yarn verify && yarn test`.
-  Out of scope: restoring `ScrapedPage` rows the rolled-back crawl created or retired (LEO-138 owns retirement);
-  `Entity.siteChrome`; snapshot retention, already capped at `MAX_SNAPSHOTS_PER_DOMAIN`; archiving the live chunks a
-  restore replaces (LEO-185); any dashboard surface (LEO-186); and `services/embeddings.js`, which is denylisted.
 
 - [ ] **(LEO-184) A successfully embedded group chunk is silently discarded when its group URL is a page whose embedding failed**
   `persistRescrapeResult` builds `hashUpdateUrls` from every entry in `pageHashUpdates`
@@ -923,6 +894,35 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-183) A restored group chunk leaves its member pages describing the crawl the restore rolled back** (routine 2026-12-31, 3e907d9)
+  `planRestorePageUpdates` (`backend/src/services/scrapePersist.js:445`) skips every group chunk — `isGroupChunk`,
+  line 435 — so a restore writes no `ScrapedPage` row at all for a thin page whose text lives inside a group chunk.
+  LEO-171 named this and left it: "group chunks, whose `sourceUrls` span several pages so 'the restored URLs' is not
+  a clean set — the helper should skip a group chunk rather than mis-mark its members, and solving it properly is a
+  separate item." This is that item. The consequence is precisely the permanence bug LEO-173 fixed for normal pages:
+  `restoreArchivedChunks` (line 469) re-inserts the archived group chunk and its delete does reach the live copy at
+  the group key, but every member page keeps the `contentHash` the rolled-back crawl wrote. The next smart rescrape
+  matches that hash, never marks the group changed, never rebuilds it — and the restored, older grouped text stays
+  in the corpus indefinitely. Nothing says so either: the only trace is a count (`groupChunksSkipped`, line 489) in
+  one light-tier line at 497.
+  Build: mark the members instead of skipping them. For each restored group chunk, every url in `sourceUrls` other
+  than the group key gets the same `$set` the normal path writes — `contentHash: restoredHash(snapshotId)`,
+  `chromeStamp: ''` — so the next rescrape re-reads the page and rebuilds the group from it. `chunkCount` cannot be
+  a per-url count here: `tallyChunkCounts` (line 285) already credits a group chunk to `chunk.url` plus every
+  `sourceUrls` entry, so build the counts with that helper over the whole restored set and write what it returns.
+  Keep no upsert — a member row the rolled-back crawl created is still LEO-138's to put back — and keep producing no
+  op for a synthetic group key no page row sits at. Tiered logging: the light-tier line must name how many member
+  rows were marked and how many group keys had none, with the group url, not a bare total.
+  Files: `backend/src/services/scrapePersist.js`, `backend/test/snapshot-restore.test.js`.
+  *Verify:* `node --test` on `planRestorePageUpdates` with no DB — a group chunk naming three member pages produces
+  one op per member and none for the synthetic group key; a group chunk whose group url IS one of its members
+  (LEO-163) produces exactly one op for that url, not two; a member credited by two group chunks gets `chunkCount`
+  2; a snapshot mixing normal and group chunks writes both; an empty input still returns `[]`, and no op ever
+  carries an empty filter. Confirm the member-marking assertion goes red against unmodified `main`. Then
+  `cd backend && yarn verify && yarn test`.
+  Out of scope: restoring `ScrapedPage` rows the rolled-back crawl created or retired (LEO-138 owns retirement);
+  `Entity.siteChrome`; snapshot retention, already capped at `MAX_SNAPSHOTS_PER_DOMAIN`; archiving the live chunks a
+  restore replaces (LEO-185); any dashboard surface (LEO-186); and `services/embeddings.js`, which is denylisted.
 - [x] **(LEO-182) Backlog audit: file new candidates under Proposed** [not-before: 2026-12-29] (routine 2026-12-29, e4e0232)
   A standing upkeep item, last on purpose: it runs only when nothing above it is claimable.
   For this item ONLY, `docs/wishlist.md`, `CLAUDE.md` "Known Issues" and "Alpha Roadmap", `docs/pricing-strategy.md`,

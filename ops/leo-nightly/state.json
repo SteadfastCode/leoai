@@ -76,7 +76,7 @@
     "LEO-183": {
       "order": 5,
       "title": "A restored group chunk leaves its member pages describing the crawl the restore rolled back",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-183",
