@@ -87,13 +87,105 @@ test('planner returns nothing at all for empty input', () => {
   assert.deepEqual(planRestorePageUpdates({ domain: DOMAIN, snapshotId: SNAP }), []);
 });
 
-test('planner skips a group chunk rather than mis-marking its member pages', () => {
+// --- group chunks: mark the members, not the synthetic key (LEO-183) --------
+//
+// A group chunk's text IS its member pages' text. Leaving the members unmarked
+// made a restore permanent: each kept the contentHash the rolled-back crawl
+// wrote, so the next smart rescrape read them as unchanged, never rebuilt the
+// group, and the older grouped text stayed in the corpus indefinitely.
+
+const setsByUrl = (ops) => Object.fromEntries(ops.map((o) => [o.updateOne.filter.url, o.updateOne.update.$set]));
+
+test('planner marks every member page of a restored group chunk, and not the synthetic key', () => {
   const ops = planRestorePageUpdates({
     domain: DOMAIN,
     snapshotId: SNAP,
-    chunks: [archivedChunk(GROUP, 'ann + bob', { sourceUrls: [`${GROUP}ann`, `${GROUP}bob`] })],
+    chunks: [archivedChunk(GROUP, 'ann + bob + cid', {
+      sourceUrls: [`${GROUP}ann`, `${GROUP}bob`, `${GROUP}cid`],
+    })],
   });
-  assert.deepEqual(ops, [], 'sourceUrls span several pages — no single page row describes it');
+
+  const byUrl = setsByUrl(ops);
+  assert.deepEqual(
+    Object.keys(byUrl).sort(),
+    [`${GROUP}ann`, `${GROUP}bob`, `${GROUP}cid`].sort(),
+    'one op per member page; the group key is synthetic and no page row describes it'
+  );
+  assert.equal(ops.length, 3);
+  for (const set of Object.values(byUrl)) {
+    assert.equal(set.contentHash, restoredHash(SNAP), 'the next rescrape must re-read the member and rebuild the group');
+    assert.equal(set.chromeStamp, '');
+    assert.equal(set.chunkCount, 1, 'tallyChunkCounts credits each member of the group chunk once');
+  }
+});
+
+test('planner writes one op, not two, when the group url is itself a member (LEO-163)', () => {
+  const ops = planRestorePageUpdates({
+    domain: DOMAIN,
+    snapshotId: SNAP,
+    chunks: [archivedChunk(GROUP, 'the listing page + ann', { sourceUrls: [GROUP, `${GROUP}ann`] })],
+  });
+
+  const atGroup = ops.filter((o) => o.updateOne.filter.url === GROUP);
+  assert.equal(atGroup.length, 1, 'the group url is a member here — marked once, never twice');
+  assert.equal(atGroup[0].updateOne.update.$set.contentHash, restoredHash(SNAP));
+  assert.equal(atGroup[0].updateOne.update.$set.chunkCount, 1);
+  assert.deepEqual(ops.map((o) => o.updateOne.filter.url).sort(), [GROUP, `${GROUP}ann`].sort());
+});
+
+test('planner credits a member folded into two group chunks with chunkCount 2', () => {
+  const ops = planRestorePageUpdates({
+    domain: DOMAIN,
+    snapshotId: SNAP,
+    chunks: [
+      archivedChunk(GROUP, 'card pack 1', { sourceUrls: [`${GROUP}ann`, `${GROUP}bob`] }),
+      archivedChunk(GROUP, 'card pack 2', { sourceUrls: [`${GROUP}ann`] }),
+    ],
+  });
+
+  const byUrl = setsByUrl(ops);
+  assert.equal(byUrl[`${GROUP}ann`].chunkCount, 2, 'ann contributed to both packed group chunks');
+  assert.equal(byUrl[`${GROUP}bob`].chunkCount, 1);
+  assert.equal(ops.length, 2, 'two group chunks over two member pages are still two page rows');
+});
+
+test('planner writes both halves of a snapshot mixing normal and group chunks', () => {
+  const ops = planRestorePageUpdates({
+    domain: DOMAIN,
+    snapshotId: SNAP,
+    chunks: [
+      archivedChunk(PAGE, 'a'),
+      archivedChunk(PAGE, 'b'),
+      archivedChunk(GROUP, 'ann + bob', { sourceUrls: [`${GROUP}ann`, `${GROUP}bob`] }),
+    ],
+  });
+
+  const byUrl = setsByUrl(ops);
+  assert.deepEqual(Object.keys(byUrl).sort(), [PAGE, `${GROUP}ann`, `${GROUP}bob`].sort());
+  assert.equal(byUrl[PAGE].chunkCount, 2, 'the normal page keeps its own per-url count');
+  assert.equal(byUrl[`${GROUP}ann`].chunkCount, 1);
+  for (const op of ops) {
+    assert.ok(op.updateOne.filter.domain && op.updateOne.filter.url, 'never an empty filter');
+    assert.equal(op.updateOne.upsert, undefined, 'a member row the rolled-back crawl created is LEO-138’s to put back');
+  }
+});
+
+test('planner yields no empty filter and no upsert for malformed group chunks', () => {
+  const ops = planRestorePageUpdates({
+    domain: DOMAIN,
+    snapshotId: SNAP,
+    chunks: [
+      archivedChunk(GROUP, 'blanks in sourceUrls', { sourceUrls: ['', null, `${GROUP}ann`] }),
+      { domain: DOMAIN, content: 'no url at all', sourceUrls: [`${GROUP}bob`] },
+      null,
+    ],
+  });
+  assert.deepEqual(ops.map((o) => o.updateOne.filter.url), [`${GROUP}ann`]);
+  for (const op of ops) {
+    assert.ok(op.updateOne.filter.domain, 'every filter is scoped to a domain');
+    assert.ok(op.updateOne.filter.url, 'every filter names one url');
+    assert.equal(op.updateOne.upsert, undefined);
+  }
 });
 
 // --- the applier, against an in-memory MongoDB -------------------------------
@@ -195,7 +287,45 @@ test('an insertMany that throws leaves the pre-restore chunks in place', async (
 
 test('an empty archive writes nothing', async () => {
   const out = await restoreArchivedChunks({ domain: DOMAIN, snapshotId: SNAP, archived: [] });
-  assert.deepEqual(out, { restored: 0, deleted: 0, urls: [], pagesMarked: 0, groupChunksSkipped: 0 });
+  assert.deepEqual(out, { restored: 0, deleted: 0, urls: [], pagesMarked: 0, memberRowsMarked: 0, groupKeysUnmarked: 0 });
   const row = await ScrapedPage.findOne({ domain: DOMAIN, url: PAGE }).lean();
   assert.notEqual(row.contentHash, restoredHash(SNAP));
+});
+
+test('restoring a group chunk marks its member rows and creates none for the synthetic key', async () => {
+  const ANN = `${GROUP}ann`;
+  const BOB = `${GROUP}bob`;
+  for (const url of [ANN, BOB]) {
+    await ScrapedPage.create({
+      domain: DOMAIN,
+      url,
+      contentHash: hashContent(`the ${url} text the bad crawl read`),
+      chunkCount: 0,
+      chromeStamp: 'deadbeefdeadbeef',
+    });
+  }
+
+  const out = await restoreArchivedChunks({
+    domain: DOMAIN,
+    snapshotId: SNAP,
+    archived: [archivedChunk(GROUP, 'ann + bob cards', { sourceUrls: [ANN, BOB] })],
+  });
+
+  assert.equal(out.restored, 1);
+  assert.equal(out.pagesMarked, 2, 'both member rows, not the group key');
+  assert.equal(out.memberRowsMarked, 2);
+  assert.equal(out.groupKeysUnmarked, 1, 'the synthetic key marked nothing of its own');
+
+  for (const url of [ANN, BOB]) {
+    const row = await ScrapedPage.findOne({ domain: DOMAIN, url }).lean();
+    assert.equal(row.contentHash, restoredHash(SNAP), `${url} must re-read on the next rescrape so the group is rebuilt`);
+    assert.equal(row.chunkCount, 1);
+    assert.equal(row.chromeStamp, '');
+  }
+
+  assert.equal(
+    await ScrapedPage.countDocuments({ domain: DOMAIN, url: GROUP }),
+    0,
+    'no page row is invented at the synthetic group key'
+  );
 });
