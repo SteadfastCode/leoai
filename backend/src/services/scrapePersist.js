@@ -331,10 +331,11 @@ async function replaceChunksForUrl(domain, pageUrl, chunks) {
 // Since LEO-137 made every stored URL canonical, a thin group's url can be
 // byte-identical to a real page's: the group for thin top-level pages is the
 // site root, and the site root is the home page; '/staff' is both the group for
-// '/staff/*' and the listing page's own url. Where that page CHANGED this run it
-// is in pageHashUpdates, the loop below writes both sets in ONE call, and the
-// thin loop skips the url — so this is reached only for a page the run did NOT
-// rewrite, which is absent from pageHashUpdates altogether. replaceChunksForUrl
+// '/staff/*' and the listing page's own url. Where that page was REWRITTEN this
+// run the loop below writes both sets in ONE call and the thin loop skips the
+// url — so this is reached only for a page the run did not rewrite: one it left
+// unchanged (absent from pageHashUpdates) or one whose embedding failed (in
+// pageHashUpdates, but written nowhere — LEO-184). replaceChunksForUrl
 // there deletes every chunk at the url except the group chunks it just inserted:
 // the page's own chunks are destroyed while its contentHash is left alone, so
 // the next rescrape reads the page as unchanged and never re-embeds it. '/' is
@@ -714,13 +715,26 @@ async function persistRescrapeResult({ domain, result, io = null }) {
     // the second silently deleted what the first had written. Pre-LEO-137 this
     // could already happen whenever a listing page was queued with its trailing
     // slash ('/staff/' as both a page and a group); it was just rarer.
-    // That one-call rule covers only a colliding page this run REWROTE; one it
-    // left alone never enters this loop at all — see replaceGroupChunksForUrl.
+    // That one-call rule covers only a colliding page this run REWROTE. One it
+    // left unchanged never enters this loop, and one whose embedding failed
+    // enters it but writes nothing (LEO-184); both take the thin loop's scoped
+    // delete instead — see replaceGroupChunksForUrl.
     const thinByUrl = groupByUrl(thinGroupChunks);
     const chunksForUrl = (u) => [...(normalByUrl.get(u) || []), ...(thinByUrl.get(u) || [])];
-    // Every URL the loop below owns, changed or embed-skipped. The sweep-verdict
-    // pass further down covers the pages this run looked at that it never reaches.
-    const hashUpdateUrls = new Set(pageHashUpdates.map((p) => p.url));
+    // Every URL the loop below actually WRITES — which is not every URL in
+    // pageHashUpdates (LEO-184). A URL in skippedUrls takes the `continue` just
+    // below and writes nothing at all: no chunks, no hash, no scanRules. Both
+    // readers of this set ask the same question — "did the loop already write
+    // this url?" — and for an embed-skipped one the honest answer is no, so it
+    // is excluded here rather than at each reader. The sweep-verdict pass
+    // further down covers the pages this run looked at that the loop never
+    // reaches; a skipped page joins it only when some chunk written this run
+    // credits it, which happens exactly when it is a thin member of a group
+    // that DID embed — in which case the verdict is computed from the chunk
+    // that now holds its text, not from chunks that were never written.
+    const hashUpdateUrls = new Set(
+      pageHashUpdates.filter((p) => !skippedUrls.has(p.url)).map((p) => p.url)
+    );
     for (const { url: pageUrl, hash, priority, usedPuppeteer, hasVariants, contentChanged, chromeStamp } of pageHashUpdates) {
       // Embedding failed for this page — leave its old chunks AND its old contentHash
       // intact so the next rescrape retries. Only bump lastScrapedAt to record we looked.
@@ -773,17 +787,41 @@ async function persistRescrapeResult({ domain, result, io = null }) {
     // Thin group chunks: same insert-before-delete pattern, keyed by group URL
     if (hasThinChanges) {
       for (const groupUrl of thinGroupUrls) {
-        // Written above already, in the same call as that URL's own chunks. A URL
-        // in skippedUrls took the `continue` up there and wrote nothing at all —
-        // skipping it here too leaves its old chunks AND its old hash intact, so
-        // the next rescrape retries the whole URL rather than half of it.
+        // Case 1 — the page loop REWROTE a page at this url: it found both sets
+        // through chunksForUrl and passed them to replaceChunksForUrl in one
+        // call, so the group chunks are already stored. Writing them again here
+        // would delete the page's own chunks, because that helper keeps only the
+        // ids it just inserted. Skip.
         if (hashUpdateUrls.has(groupUrl)) {
-          debug('normal', `${domain}: ${groupUrl} group chunks written with the page's own — source: canonical group URL equals a page URL`);
+          debug('normal', `${domain}: ${groupUrl} group chunks written with the page's own — source: canonical group URL equals a page URL this run rewrote`);
           continue;
         }
-        // Scoped delete (LEO-163): hashUpdateUrls only names the pages this run
-        // rewrote, so a group url that equals an UNCHANGED page's url reaches
-        // here, and the full replace deleted that page's chunks.
+        // Case 2 — the page loop wrote nothing at this url, in either of two
+        // ways, and both need the scoped delete of LEO-163:
+        //   (a) a group url equal to an UNCHANGED page's url, absent from
+        //       pageHashUpdates altogether — the full replace used to delete
+        //       that page's chunks while leaving its contentHash, so the next
+        //       rescrape read it as unchanged and never re-embedded it;
+        //   (b) a group url equal to an embed-skipped page's url (LEO-184),
+        //       present in pageHashUpdates but written nowhere.
+        // (b) used to take the `continue` above as well, on the claim that the
+        // next rescrape retries the whole URL. It does not. Only the colliding
+        // page's own hash is held back; the group's member thin pages have their
+        // own pageHashUpdates entries, are not in skippedUrls, so the loop above
+        // wrote their NEW hashes and — they produce no individual chunks —
+        // cleared their old ones. The members' text left the corpus and the next
+        // smart rescrape read them as unchanged, so the group was never rebuilt.
+        // The scoped delete is what makes writing it here safe: it removes only
+        // chunks whose sourceUrls name some OTHER url, so the skipped page's own
+        // chunks stay exactly where that `continue` meant to leave them.
+        if (skippedUrls.has(groupUrl)) {
+          debug(
+            'light',
+            `${domain}: ${groupUrl} — writing ${(thinByUrl.get(groupUrl) || []).length} group chunk(s) at the url of a page whose OWN embedding failed this run — ` +
+            `source: the url is in skippedUrls, so the page loop wrote nothing for it; before LEO-184 this write was skipped as "already written" and the group's text was dropped. ` +
+            `The page's own chunks and contentHash are left untouched by the scoped delete.`
+          );
+        }
         await replaceGroupChunksForUrl(domain, groupUrl, thinByUrl.get(groupUrl) || []);
         emitPageSaved(io, domain, groupUrl);
       }

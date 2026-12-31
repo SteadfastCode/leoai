@@ -238,6 +238,127 @@ test('a group URL equal to an UNCHANGED page URL keeps that page\'s chunks', asy
   );
 });
 
+// LEO-184 — the collision guard skipped every url in pageHashUpdates, but the
+// loop that list drives writes NOTHING for a url in skippedUrls: it takes the
+// embed-failure `continue` first. So a group whose url collided with a page
+// whose own embedding failed was dropped on the floor, on the comment's claim
+// that "the next rescrape retries the whole URL". Only the colliding page's hash
+// is held back; the group's member thin pages are not in skippedUrls, so the
+// loop wrote their new hashes and cleared their old chunks — the members' text
+// left the corpus and the next smart rescrape read them as unchanged.
+const CART = `https://${DOMAIN}/cart`;
+const THANKS = `https://${DOMAIN}/thanks`;
+const COLLIDING_SKIPPED = {
+  // The home page's own embed failed this run, so it produced no chunks at all,
+  // while the thin group filed at the same canonical url embedded fine.
+  embeddedChunks: [],
+  thinGroupChunks: [
+    chunk(ROOT, 'thin cards packed under the root', 'scraped', { sourceUrls: [CART, THANKS] }),
+  ],
+  thinGroupUrls: [ROOT],
+  changedUrls: [ROOT],
+  unchangedUrls: [],
+  skippedUrls: [ROOT],
+  pageHashUpdates: [
+    { url: ROOT, hash: 'new', priority: 'normal', usedPuppeteer: false, contentChanged: true },
+    // The members: changed, embedded into the group, NOT skipped. Their hashes
+    // advance and they own no individual chunks — which is why losing the group
+    // write loses their text for good.
+    { url: CART, hash: 'cart-new', priority: 'normal', usedPuppeteer: false, contentChanged: true },
+    { url: THANKS, hash: 'thanks-new', priority: 'normal', usedPuppeteer: false, contentChanged: true },
+  ],
+};
+
+async function seedCollidingSkipped() {
+  await Chunk.insertMany([
+    chunk(ROOT, 'home page body', 'scraped', { chunkIndex: 0, sourceUrls: [ROOT] }),
+    chunk(ROOT, 'home page body 2', 'scraped', { chunkIndex: 1, sourceUrls: [ROOT] }),
+    // Written before sourceUrls existed: unattributable, so it is kept, not guessed at.
+    chunk(ROOT, 'legacy home body, no sourceUrls'),
+    // The previous run's group chunk at the same url — this IS the group's to replace.
+    chunk(ROOT, 'stale group cards', 'scraped', { sourceUrls: [CART] }),
+    ...Chunk.PRESERVED_SOURCES.map((s) => chunk(ROOT, `preserved ${s}`, s)),
+  ]);
+  await ScrapedPage.insertMany([
+    { domain: DOMAIN, url: ROOT, contentHash: 'old', chunkCount: 4, scanRules: ['api_key'] },
+    { domain: DOMAIN, url: CART, contentHash: 'cart-old', chunkCount: 0 },
+    { domain: DOMAIN, url: THANKS, contentHash: 'thanks-old', chunkCount: 0 },
+  ]);
+}
+
+test('a group URL equal to an EMBED-SKIPPED page URL still writes the group chunks', async () => {
+  await seedCollidingSkipped();
+
+  await persistRescrapeResult({ domain: DOMAIN, result: COLLIDING_SKIPPED });
+
+  const scraped = await Chunk.find({ domain: DOMAIN, url: ROOT, source: 'scraped' }).lean();
+  assert.deepEqual(
+    scraped.map((c) => c.content).sort(),
+    ['home page body', 'home page body 2', 'legacy home body, no sourceUrls', 'thin cards packed under the root'],
+    'the group embedded successfully, so it must be written — and the skipped page\'s own chunks must survive it'
+  );
+
+  const survivors = await Chunk.find({ domain: DOMAIN, url: ROOT, source: { $ne: 'scraped' } }).lean();
+  assert.deepEqual(
+    survivors.map((c) => c.source).sort(),
+    [...Chunk.PRESERVED_SOURCES].sort(),
+    'a group write never touches a preserved source either'
+  );
+});
+
+test('writing that group leaves the embed-skipped page\'s own row exactly as it was', async () => {
+  await seedCollidingSkipped();
+
+  await persistRescrapeResult({ domain: DOMAIN, result: COLLIDING_SKIPPED });
+
+  const root = await ScrapedPage.findOne({ domain: DOMAIN, url: ROOT }).lean();
+  assert.equal(root.contentHash, 'old', 'the skipped page keeps its OLD hash, so the next rescrape retries its embed');
+  assert.equal(root.chunkCount, 4, 'and its count is not written back from a run that never embedded it');
+  assert.deepEqual(
+    root.scanRules,
+    ['api_key'],
+    'nor may the group\'s verdict overwrite the finding on a page row this run did not re-embed'
+  );
+
+  // The members, whose hashes DID advance — the half-written state the old
+  // comment mistook for "the next rescrape retries the whole URL".
+  const cart = await ScrapedPage.findOne({ domain: DOMAIN, url: CART }).lean();
+  assert.equal(cart.contentHash, 'cart-new', 'a member page is not skipped, so its hash advances');
+  const carrying = await Chunk.find({ domain: DOMAIN, url: ROOT, source: 'scraped', sourceUrls: CART }).lean();
+  assert.deepEqual(
+    carrying.map((c) => c.content),
+    ['thin cards packed under the root'],
+    'which is only safe because THIS run\'s group chunk carrying its text was written, replacing the stale one'
+  );
+});
+
+test('the same collision with the page NOT skipped still writes both sets exactly once', async () => {
+  await seedCollidingSkipped();
+
+  // Identical run, except the home page embedded fine: it owns chunks again, so
+  // the page loop writes both sets in ONE call and the thin loop must skip it.
+  await persistRescrapeResult({
+    domain: DOMAIN,
+    result: {
+      ...COLLIDING_SKIPPED,
+      embeddedChunks: [
+        chunk(ROOT, 'home page body', 'scraped', { chunkIndex: 0, sourceUrls: [ROOT] }),
+        chunk(ROOT, 'home page body 2', 'scraped', { chunkIndex: 1, sourceUrls: [ROOT] }),
+      ],
+      skippedUrls: [],
+    },
+  });
+
+  const scraped = await Chunk.find({ domain: DOMAIN, url: ROOT, source: 'scraped' }).lean();
+  assert.deepEqual(
+    scraped.map((c) => c.content).sort(),
+    ['home page body', 'home page body 2', 'thin cards packed under the root'],
+    'one copy of each — the group write must not run a second time and must not duplicate the page chunks'
+  );
+  const root = await ScrapedPage.findOne({ domain: DOMAIN, url: ROOT }).lean();
+  assert.equal(root.contentHash, 'new', 'and a page that DID embed advances its hash as before');
+});
+
 test('a ScrapeSnapshot is written before the mutation, archiving the old chunks', async () => {
   await seed();
   const { snapshotId } = await persistRescrapeResult({ domain: DOMAIN, result: RESULT });
