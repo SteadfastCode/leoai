@@ -76,7 +76,7 @@
     "LEO-184": {
       "order": 5,
       "title": "A successfully embedded group chunk is silently discarded when its group URL is a page whose embedding failed",
-      "status": "claimed",
+      "status": "done",
       "attempts": 1,
       "cluster": null,
       "branch": "routine/item/LEO-184",

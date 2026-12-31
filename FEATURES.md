@@ -142,36 +142,6 @@ It sits above "## Block L — Backlog upkeep" on purpose: returned work should g
 standing audit, which is last so it runs only when nothing else is claimable.
 
 
-- [x] **(LEO-184) A successfully embedded group chunk is silently discarded when its group URL is a page whose embedding failed**
-  `persistRescrapeResult` builds `hashUpdateUrls` from every entry in `pageHashUpdates`
-  (`backend/src/services/scrapePersist.js:642`), including the ones the page loop never wrote: a URL in
-  `skippedUrls` takes the `continue` at line 645 and writes nothing at all. The thin-group loop then finds that URL
-  in `hashUpdateUrls` and `continue`s too (line 699) on the comment that its group chunks were "written above
-  already, in the same call as that URL's own chunks" — which is false for exactly this case.
-  `replaceGroupChunksForUrl` is never called, so chunks that embedded successfully are thrown away. Found by the
-  grader of LEO-137 (medium) and never filed.
-  The comment's second claim — "the next rescrape retries the whole URL" — does not rescue it. Only the colliding
-  page's own hash is held back. The group's member thin pages have their own `pageHashUpdates` entries and are not
-  in `skippedUrls`, so the page loop writes their new hashes and, producing no individual chunks, takes
-  `clearChunksForUrl` (line 663) and deletes their old ones. Net: the members' text leaves the corpus, and the next
-  smart rescrape reads them as unchanged and never rebuilds the group. Reaching it needs only what LEO-137 made
-  ordinary — the group key for thin top-level pages is the site root, which is the home page — plus one embedding
-  failure on that page.
-  Build: exclude the skipped URLs where the set is built — `pageHashUpdates.filter(p => !skippedUrls.has(p.url))` —
-  so a group key colliding with an embed-skipped page falls through to `replaceGroupChunksForUrl`. That call is
-  LEO-163's scoped delete: it removes only chunks whose `sourceUrls` name some other url, so the skipped page's own
-  chunks stay exactly where the `continue` meant to leave them. Rewrite the comment to say which of the two cases
-  each branch covers. Tiered logging: at light tier log the group write the old code dropped, naming the colliding
-  URL and that its own embedding failed — a group that silently stops being written is otherwise indistinguishable
-  from a group with nothing to write.
-  Files: `backend/src/services/scrapePersist.js`, `backend/test/scrape-persist.test.js`.
-  *Verify:* `node --test` against the existing `scrape-persist.test.js` harness — a run whose group URL equals a
-  page URL in `skippedUrls` writes the group chunks and leaves that page's own chunks and `contentHash` untouched;
-  the same run with the page not skipped still takes the one-call path and writes both sets exactly once (LEO-137's
-  regression guard stays green); a group URL equal to an *unchanged* page's URL still takes the scoped delete
-  (LEO-163). Confirm the first assertion goes red against unmodified `main`. Then `cd backend && yarn verify && yarn test`.
-  Out of scope: why the embedding failed and any retry of it inside one run (`services/embeddings.js` is
-  denylisted); the thin-page grouping in `services/scraper.js`; `routes/chat.js`; and the restore path (LEO-183).
 
 - [ ] **(LEO-186) Snapshots are invisible in the dashboard — the only rollback for a bad crawl is a hand-made API call**
   `GET /scrape/snapshots`, `GET /scrape/snapshots/:id/chunks` and `POST /scrape/snapshots/:id/restore`
@@ -894,6 +864,36 @@ promotes it by deleting the `[needs-human]` tag and moving the block into a work
 
 ## Completed Items
 
+- [x] **(LEO-184) A successfully embedded group chunk is silently discarded when its group URL is a page whose embedding failed** (routine 2026-12-31, cb3ebd8)
+  `persistRescrapeResult` builds `hashUpdateUrls` from every entry in `pageHashUpdates`
+  (`backend/src/services/scrapePersist.js:642`), including the ones the page loop never wrote: a URL in
+  `skippedUrls` takes the `continue` at line 645 and writes nothing at all. The thin-group loop then finds that URL
+  in `hashUpdateUrls` and `continue`s too (line 699) on the comment that its group chunks were "written above
+  already, in the same call as that URL's own chunks" — which is false for exactly this case.
+  `replaceGroupChunksForUrl` is never called, so chunks that embedded successfully are thrown away. Found by the
+  grader of LEO-137 (medium) and never filed.
+  The comment's second claim — "the next rescrape retries the whole URL" — does not rescue it. Only the colliding
+  page's own hash is held back. The group's member thin pages have their own `pageHashUpdates` entries and are not
+  in `skippedUrls`, so the page loop writes their new hashes and, producing no individual chunks, takes
+  `clearChunksForUrl` (line 663) and deletes their old ones. Net: the members' text leaves the corpus, and the next
+  smart rescrape reads them as unchanged and never rebuilds the group. Reaching it needs only what LEO-137 made
+  ordinary — the group key for thin top-level pages is the site root, which is the home page — plus one embedding
+  failure on that page.
+  Build: exclude the skipped URLs where the set is built — `pageHashUpdates.filter(p => !skippedUrls.has(p.url))` —
+  so a group key colliding with an embed-skipped page falls through to `replaceGroupChunksForUrl`. That call is
+  LEO-163's scoped delete: it removes only chunks whose `sourceUrls` name some other url, so the skipped page's own
+  chunks stay exactly where the `continue` meant to leave them. Rewrite the comment to say which of the two cases
+  each branch covers. Tiered logging: at light tier log the group write the old code dropped, naming the colliding
+  URL and that its own embedding failed — a group that silently stops being written is otherwise indistinguishable
+  from a group with nothing to write.
+  Files: `backend/src/services/scrapePersist.js`, `backend/test/scrape-persist.test.js`.
+  *Verify:* `node --test` against the existing `scrape-persist.test.js` harness — a run whose group URL equals a
+  page URL in `skippedUrls` writes the group chunks and leaves that page's own chunks and `contentHash` untouched;
+  the same run with the page not skipped still takes the one-call path and writes both sets exactly once (LEO-137's
+  regression guard stays green); a group URL equal to an *unchanged* page's URL still takes the scoped delete
+  (LEO-163). Confirm the first assertion goes red against unmodified `main`. Then `cd backend && yarn verify && yarn test`.
+  Out of scope: why the embedding failed and any retry of it inside one run (`services/embeddings.js` is
+  denylisted); the thin-page grouping in `services/scraper.js`; `routes/chat.js`; and the restore path (LEO-183).
 - [x] **(LEO-183) A restored group chunk leaves its member pages describing the crawl the restore rolled back** (routine 2026-12-31, 3e907d9)
   `planRestorePageUpdates` (`backend/src/services/scrapePersist.js:445`) skips every group chunk — `isGroupChunk`,
   line 435 — so a restore writes no `ScrapedPage` row at all for a thin page whose text lives inside a group chunk.
